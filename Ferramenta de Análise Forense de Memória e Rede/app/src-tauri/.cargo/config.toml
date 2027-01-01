@@ -1,3 +1,0 @@
-# Na raiz do repositório: dentro desta pasta, os caminhos da compilação passam do limite de 260 caracteres do Windows
-[build]
-target-dir = "../../../target"

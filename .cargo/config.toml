@@ -1,0 +1,3 @@
+# Na raiz do repositório: dentro de app/src-tauri, os caminhos da compilação passam do limite de 260 caracteres do Windows
+[build]
+target-dir = "target"
