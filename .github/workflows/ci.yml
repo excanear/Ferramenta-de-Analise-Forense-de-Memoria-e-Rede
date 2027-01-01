@@ -53,9 +53,51 @@ jobs:
           name: DFIR-Forensics-Toolkit-win-x64
           path: DFIR-Forensics-Toolkit-win-x64.zip
 
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Ferramenta de Análise Forense de Memória e Rede/app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Testes da interface
+        run: npm test
+      - name: Coletor embutido
+        run: npm run collector
+      - name: Aplicativo e instalador
+        run: npm run app:build
+      - name: Testes da camada Rust
+        working-directory: Ferramenta de Análise Forense de Memória e Rede/app/src-tauri
+        run: cargo test --release --locked
+      - name: Aplicativo de verdade, com coletas reais
+        env:
+          DFIR_E2E_PORT: 9333
+        run: |
+          # O CI roda como administrador, e nesse caso o WebView2 só aceita a porta de teste por política do sistema
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy 'dfir-forensics-toolkit.exe' "--remote-debugging-port=$env:DFIR_E2E_PORT"
+          npm run test:app -- ../../target/release/dfir-forensics-toolkit.exe capturas
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: app-previa
+          path: |
+            Ferramenta de Análise Forense de Memória e Rede/app/capturas
+            target/release/bundle/nsis/*.exe
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, app]
     runs-on: ubuntu-latest
     permissions:
       contents: write

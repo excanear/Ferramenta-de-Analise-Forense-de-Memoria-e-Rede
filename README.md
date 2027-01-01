@@ -94,6 +94,18 @@ mvn clean package
 ```
 📦 JAR gerado: `analyzer-java\target\analyzer.jar`
 
+#### 🧪 Novo aplicativo (prévia da versão 2.0)
+
+Precisa também do [Node.js 24](https://nodejs.org/), do [Rust](https://rustup.rs/) e das ferramentas de C++ do Visual Studio. O WebView2, usado para mostrar a janela, já vem no Windows 11 e na maioria dos Windows 10.
+
+```powershell
+cd app
+npm ci
+npm run collector   # Compila o coletor que vai dentro do aplicativo
+npm run app:build
+```
+📦 Aplicativo: `target\release\dfir-forensics-toolkit.exe`, na raiz do repositório; o instalador fica em `target\release\bundle\nsis`. Durante o desenvolvimento, use `npm run app`.
+
 #### 3️⃣ Build Self-Contained (Opcional)
 ```powershell
 cd collector-cs
@@ -120,6 +132,10 @@ Execute o coletor sem argumentos:
 
 Na primeira aba, escolha o arquivo de saída, a senha e as evidências, e clique no botão de coleta. Na segunda, escolha o pacote e gere o relatório. A terceira mostra o log.
 
+### 🧪 Novo aplicativo (prévia da versão 2.0)
+
+O aplicativo novo já faz a coleta, com o andamento de cada item ao vivo e a opção de cancelar. A análise dentro dele ainda está em desenvolvimento: por enquanto, abra o pacote na interface gráfica acima ou na linha de comando. Os pacotes são os mesmos.
+
 ### ⌨️ Modo Linha de Comando
 
 #### Coleta de Evidências
@@ -141,6 +157,8 @@ Na primeira aba, escolha o arquivo de saída, a senha e as evidências, e clique
 | `--hmac` | Com `--no-encrypt`, protege a integridade com HMAC-SHA256 |
 | `--sign` | Assina o pacote; exige `--pfx` |
 | `--pfx <arquivo>` / `--pfx-pass <senha>` | Certificado PFX com a chave privada, e a senha dele |
+| `--only <itens>` | Coleta só estes itens, separados por vírgula: `processes`, `connections`, `registry`, `tasks`, `wmi`, `startup`, `ifeo`, `appinit` |
+| `--progress-json` | Informa o andamento em JSON, um objeto por linha, para uso por outros programas |
 | `--json` | Grava também um `.json` **sem criptografia** ao lado do pacote |
 | `--log <arquivo>` / `--log-level <off\|warn\|info>` | Log de erros; o padrão é `%TEMP%\ForensicCollector-errors.log` |
 
@@ -156,7 +174,7 @@ java -jar analyzer.jar C:\Evidencias\caso001.fpkg "SenhaForte@123" C:\Relatorios
 
 Sem `--no-network`, os IPs externos do pacote são enviados ao seu servidor DNS e ao `whois.cymru.com`. Em uma investigação sigilosa, use o modo offline.
 
-**Senha fora da linha de comando:** uma senha digitada no comando fica no histórico do terminal. Nos dois programas, use `-` no lugar dela e defina a variável de ambiente `FPKG_PASSWORD`.
+**Senha fora da linha de comando:** uma senha digitada no comando fica no histórico do terminal. Nos dois programas, use `-` no lugar dela e defina a variável de ambiente `FPKG_PASSWORD`. No coletor, a senha do certificado também aceita `-`, com a variável `FPKG_PFX_PASSWORD`.
 
 **Códigos de saída**, nos dois programas: `0` sucesso, `1` uso incorreto, `2` falha. Um pacote com assinatura inválida ainda gera o relatório, com o aviso em destaque.
 
@@ -205,6 +223,10 @@ Pacotes do coletor 1.0 ainda podem ser analisados, mas os processos ocultos e as
 ### Estrutura do Projeto
 ```
 Ferramenta de Análise Forense de Memória e Rede/
+├── app/                       # Novo aplicativo (Tauri)
+│   ├── src/                  # Interface em React e TypeScript
+│   ├── src-tauri/            # Janela, arquivos e chamada do coletor, em Rust
+│   └── e2e/                  # Teste do aplicativo de verdade
 ├── collector-cs/              # Coletor C# (WPF)
 │   ├── src/
 │   │   ├── UI/               # Interface gráfica
@@ -245,6 +267,12 @@ O cabeçalho também é autenticado pelo GCM e pelo HMAC.
 ```powershell
 # Depois de compilar; coleta neste computador em uma pasta temporária, apagada no fim
 powershell -ExecutionPolicy Bypass -File scripts\test-e2e.ps1
+```
+
+```powershell
+# Aplicativo novo, na pasta app
+npm test                # Regras da interface
+npm run test:app        # Abre o aplicativo e faz coletas reais em uma pasta temporária
 ```
 
 Os testes do analisador rodam junto com `mvn clean package`. O GitHub Actions executa tudo a cada mudança.
