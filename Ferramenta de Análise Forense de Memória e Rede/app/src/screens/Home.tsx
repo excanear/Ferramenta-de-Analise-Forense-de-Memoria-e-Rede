@@ -1,11 +1,13 @@
 import { FolderOpen, Scan, ShieldWarning, X } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
-import { forgetCase, recentCases, relaunchElevated, revealCase, type RecentCase, type SystemInfo } from '../backend';
+import { riskOf } from '../analysis';
+import { choosePackage, forgetCase, recentCases, relaunchElevated, revealCase, type RecentCase, type SystemInfo } from '../backend';
 import { formatSize, formatUtc } from '../collection';
+import { SeverityMark } from '../parts';
 
 const protectionText: Record<string, string> = { Encrypted: 'Criptografado', Hmac: 'Aberto, com HMAC', None: 'Sem proteção' };
 
-export function Home({ system, onCollect }: { system: SystemInfo; onCollect: () => void }) {
+export function Home({ system, onCollect, onOpen }: { system: SystemInfo; onOpen: (path: string) => void; onCollect: () => void }) {
   const [cases, setCases] = useState<RecentCase[]>();
   const [problem, setProblem] = useState('');
   const [elevation, setElevation] = useState('');
@@ -18,9 +20,10 @@ export function Home({ system, onCollect }: { system: SystemInfo; onCollect: () 
     <main className="home">
       <section className="start">
         <h1>O que aconteceu neste computador?</h1>
-        <p>Colete as evidências agora, antes que algo mude, e leve tudo em um único pacote protegido.</p>
+        <p>Colete as evidências aqui ou abra um pacote trazido de outra máquina.</p>
         <div className="actions">
           <button className="button primary" onClick={onCollect}><Scan size={20} />Nova coleta</button>
+          <button className="button" onClick={async () => { const path = await choosePackage(); if (path) onOpen(path); }}><FolderOpen size={20} />Abrir pacote</button>
         </div>
         {!system.elevated && (
           <div className="notice">
@@ -37,16 +40,16 @@ export function Home({ system, onCollect }: { system: SystemInfo; onCollect: () 
 
       <section className="recent">
         <h2>Casos recentes</h2>
-        {cases?.length === 0 && <p className="empty">Os pacotes que você coletar aparecem aqui.</p>}
+        {cases?.length === 0 && <p className="empty">Os pacotes que você coletar ou abrir aparecem aqui.</p>}
         {!!cases?.length && (
           <ul>
             {cases.map((c) => (
               <li key={c.path}>
-                <div className="recent-name"><strong>{c.name}</strong><code>{c.path}</code></div>
+                <button className="recent-name" disabled={c.missing} onClick={() => onOpen(c.path)}><strong>{c.name}</strong><code>{c.path}</code></button>
                 <div className="recent-facts">
                   {c.missing
                     ? <span className="error">O arquivo não está mais neste caminho</span>
-                    : <span>{protectionText[c.protection] ?? c.protection}{c.signed && ', assinado'}</span>}
+                    : <span>{c.risk ? <span className="risk-line"><SeverityMark value={riskOf(c.risk).severity} />{riskOf(c.risk).label}</span> : <>{protectionText[c.protection] ?? c.protection}{c.signed && ', assinado'}</>}</span>}
                   <span>{formatUtc(c.collectedAt)}, {formatSize(c.size)}</span>
                 </div>
                 <button className="icon-button" disabled={c.missing} onClick={() => attempt(revealCase(c.path))} aria-label={`Mostrar ${c.name} na pasta`} title="Mostrar na pasta"><FolderOpen size={20} /></button>
@@ -56,7 +59,7 @@ export function Home({ system, onCollect }: { system: SystemInfo; onCollect: () 
           </ul>
         )}
         {problem && <p className="error" role="alert">{problem}</p>}
-        <p className="hint">Só o nome, o caminho e a data ficam guardados. A senha nunca é salva.</p>
+        <p className="hint">Só o nome, o caminho, a data e o nível de risco ficam guardados. A senha nunca é salva.</p>
       </section>
     </main>
   );

@@ -7,10 +7,11 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "collector": "dotnet publish ../collector-cs -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:AssemblyName=ForensicCollector-x86_64-pc-windows-msvc -o src-tauri/binaries",
+    "resources": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/app-resources.ps1",
     "app": "tauri dev",
     "app:build": "tauri build",
-    "test:app": "node e2e/app.mjs"
+    "test:app": "node e2e/app.mjs",
+    "test:case": "node e2e/case.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^6.0.2",

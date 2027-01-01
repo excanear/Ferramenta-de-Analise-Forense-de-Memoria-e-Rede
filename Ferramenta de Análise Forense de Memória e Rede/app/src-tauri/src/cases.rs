@@ -14,6 +14,9 @@ pub struct RecentCase {
     pub size: u64,
     pub protection: String,
     pub signed: bool,
+    /// Nível da última análise, como no laudo. Ausente se o pacote ainda não foi analisado.
+    #[serde(default)]
+    pub risk: Option<String>,
     #[serde(default, skip_deserializing)]
     pub missing: bool,
 }
@@ -75,6 +78,7 @@ mod tests {
             size: 1,
             protection: "Encrypted".into(),
             signed: false,
+            risk: None,
             missing: false,
         }
     }

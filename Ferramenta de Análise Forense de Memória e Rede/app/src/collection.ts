@@ -111,7 +111,7 @@ export function withStep(run: Run, event: StepEvent): Run {
   return { ...run, steps: { ...run.steps, [event.step]: { state, text: event.text ?? undefined, ms: event.ms } } };
 }
 
-export type Stage = { name: string; note: string; state: 'done' | 'absent' | 'pending' | 'active' };
+export type Stage = { name: string; note: string; state: 'done' | 'absent' | 'pending' | 'active' | 'broken'; afterBreak?: boolean };
 
 /** A linha de custódia só preenche o que já aconteceu de verdade. */
 export function custody(run: Run): Stage[] {

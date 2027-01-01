@@ -15,8 +15,11 @@ public class EvidenceAnalyzer {
     private static final String PASSWORD_VARIABLE = "FPKG_PASSWORD";
     private static final String USAGE = String.join(System.lineSeparator(),
             "Uso: java -jar analyzer.jar <pacote.fpkg> <senha> <relatorio.pdf> [opções]",
+            "     java -jar analyzer.jar --json <pacote.fpkg> <senha> [--no-network]",
             "",
             "Use - no lugar da senha para lê-la da variável de ambiente " + PASSWORD_VARIABLE + ".",
+            "",
+            "Com --json, a análise completa sai na saída padrão e nada é gravado em disco.",
             "",
             "Opções:",
             "  --no-network        Não consulta DNS reverso, país e ASN",
@@ -34,8 +37,11 @@ public class EvidenceAnalyzer {
             System.out.println(USAGE);
             return 0;
         }
+        if (args.length > 0 && args[0].equals("--json"))
+            return AnalysisJson.run(Arrays.copyOfRange(args, 1, args.length), System.out);
         boolean network = true;
         File iocJson = null, iocCsv = null;
+        String password;
         try {
             if (args.length < 3 || args[2].startsWith("--")) throw new IllegalArgumentException("Informe o pacote, a senha e o PDF.");
             for (int i = 3; i < args.length; i++) {
@@ -46,38 +52,57 @@ public class EvidenceAnalyzer {
                     default: throw new IllegalArgumentException("Opção desconhecida: " + args[i]);
                 }
             }
-            if (args[1].equals("-") && System.getenv(PASSWORD_VARIABLE) == null)
-                throw new IllegalArgumentException("A variável de ambiente " + PASSWORD_VARIABLE + " não está definida.");
+            password = password(args[1]);
         } catch (IllegalArgumentException e) {
             System.err.println("Erro: " + e.getMessage() + System.lineSeparator() + System.lineSeparator() + USAGE);
             return 1;
         }
 
         try {
-            String password = args[1].equals("-") ? System.getenv(PASSWORD_VARIABLE) : args[1];
             analyze(new File(args[0]), password, new File(args[2]), network, iocJson, iocCsv);
             return 0;
-        } catch (PackageReader.PackageException e) {
-            System.err.println("Erro: " + e.getMessage());
-        } catch (NoSuchFileException e) {
-            System.err.println("Erro: arquivo não encontrado: " + e.getFile());
-        } catch (AccessDeniedException e) {
-            System.err.println("Erro: acesso negado: " + e.getFile());
-        } catch (JsonParseException e) {
-            System.err.println("Erro: o conteúdo do pacote não é um JSON de evidências válido.");
         } catch (Exception e) {
-            System.err.println("Erro: " + (e.getMessage() != null ? e.getMessage() : e));
+            System.err.println("Erro: " + describe(e));
         }
         return 2;
+    }
+
+    static String password(String argument) {
+        if (!argument.equals("-")) return argument;
+        String value = System.getenv(PASSWORD_VARIABLE);
+        if (value == null) throw new IllegalArgumentException("A variável de ambiente " + PASSWORD_VARIABLE + " não está definida.");
+        return value;
+    }
+
+    static String describe(Exception e) {
+        if (e instanceof NoSuchFileException) return "arquivo não encontrado: " + ((NoSuchFileException) e).getFile();
+        if (e instanceof AccessDeniedException) return "acesso negado: " + ((AccessDeniedException) e).getFile();
+        if (e instanceof JsonParseException) return "o conteúdo do pacote não é um JSON de evidências válido.";
+        return e.getMessage() != null ? e.getMessage() : e.toString();
+    }
+
+    static EvidencePackage evidence(PackageReader.Result pkg) {
+        EvidencePackage ev = new Gson().fromJson(new String(pkg.data, StandardCharsets.UTF_8), EvidencePackage.class);
+        if (ev == null || ev.SystemInfo == null)
+            throw new JsonParseException("sem SystemInfo");
+        ev.normalize();
+        return ev;
+    }
+
+    static Map<String, Geo.Info> geo(EvidencePackage ev, boolean network) {
+        if (!network) {
+            ev.Limitations.add("Análise offline: DNS reverso, país e ASN não consultados.");
+            return Map.of();
+        }
+        Set<String> ips = new LinkedHashSet<>();
+        for (ConnectionInfo c : ev.Connections) ips.add(c.RemoteAddress);
+        return Geo.lookup(ips, ev.Limitations);
     }
 
     private static void analyze(File input, String password, File pdf, boolean network, File iocJson, File iocCsv) throws Exception {
         System.out.println("Lendo o pacote...");
         PackageReader.Result pkg = PackageReader.read(input, password);
-        EvidencePackage ev = new Gson().fromJson(new String(pkg.data, StandardCharsets.UTF_8), EvidencePackage.class);
-        if (ev == null || ev.SystemInfo == null)
-            throw new JsonParseException("sem SystemInfo");
-        ev.normalize();
+        EvidencePackage ev = evidence(pkg);
         if (pkg.signature == PackageReader.Signature.INVALID)
             System.err.println("ATENÇÃO: a assinatura digital do pacote é inválida.");
         if (pkg.protection == PackageReader.Protection.NONE && pkg.signature != PackageReader.Signature.VALID)
@@ -86,16 +111,8 @@ public class EvidenceAnalyzer {
         System.out.println("Aplicando heurísticas...");
         List<Heuristics.Finding> findings = Heuristics.analyze(ev);
 
-        Map<String, Geo.Info> geo = Map.of();
-        if (network) {
-            System.out.println("Consultando DNS reverso, país e ASN dos IPs externos...");
-            Set<String> ips = new LinkedHashSet<>();
-            for (ConnectionInfo c : ev.Connections) ips.add(c.RemoteAddress);
-            geo = Geo.lookup(ips, ev.Limitations);
-        } else {
-            System.out.println("Modo offline: nenhuma consulta de rede.");
-            ev.Limitations.add("Análise offline: DNS reverso, país e ASN não consultados.");
-        }
+        System.out.println(network ? "Consultando DNS reverso, país e ASN dos IPs externos..." : "Modo offline: nenhuma consulta de rede.");
+        Map<String, Geo.Info> geo = geo(ev, network);
 
         System.out.println("Gerando o relatório...");
         createParent(pdf);

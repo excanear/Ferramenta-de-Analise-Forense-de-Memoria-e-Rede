@@ -65,14 +65,18 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: npm ci
       - name: Testes da interface
         run: npm test
-      - name: Coletor embutido
-        run: npm run collector
+      - name: Coletor, analisador e Java embutidos
+        run: npm run resources
       - name: Aplicativo e instalador
         run: npm run app:build
       - name: Testes da camada Rust
@@ -87,6 +91,8 @@ jobs:
           New-Item $policy -Force | Out-Null
           Set-ItemProperty $policy 'dfir-forensics-toolkit.exe' "--remote-debugging-port=$env:DFIR_E2E_PORT"
           npm run test:app -- ../../target/release/dfir-forensics-toolkit.exe capturas
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:case -- ../../target/release/dfir-forensics-toolkit.exe capturas
       - uses: actions/upload-artifact@v7
         if: always()
         with:

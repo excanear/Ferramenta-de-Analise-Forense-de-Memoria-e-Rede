@@ -442,7 +442,7 @@ public class PdfReportGenerator {
         table.addCell(cell);
     }
     
-    private static String calculateRiskLevel(java.util.List<Heuristics.Finding> findings) {
+    static String calculateRiskLevel(java.util.List<Heuristics.Finding> findings) {
         int high = 0, medium = 0;
         for (Heuristics.Finding f : findings) {
             if ("High".equals(f.severity)) high++;
