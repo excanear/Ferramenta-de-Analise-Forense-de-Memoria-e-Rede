@@ -5,6 +5,7 @@ target/
 node_modules/
 dist/
 **/app/src-tauri/binaries/
+**/app/src-tauri/resources/
 **/app/src-tauri/gen/
 dependency-reduced-pom.xml
 .vs/
