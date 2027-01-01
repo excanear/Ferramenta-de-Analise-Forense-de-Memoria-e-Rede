@@ -2,11 +2,13 @@
 # Compile antes o coletor e o analisador. Os arquivos ficam em uma pasta temporária, apagada no fim.
 param(
     [string]$Collector = "$PSScriptRoot\..\collector-cs\bin\Release\net8.0-windows\ForensicCollector.exe",
-    [string]$Analyzer = "$PSScriptRoot\..\analyzer-java\target\analyzer.jar"
+    [string]$Analyzer = "$PSScriptRoot\..\analyzer-java\target\analyzer.jar",
+    [string]$Java = (Get-Command java).Source
 )
 $ErrorActionPreference = 'Stop'
 $Collector = (Resolve-Path $Collector).Path
 $Analyzer = (Resolve-Path $Analyzer).Path
+$Java = (Resolve-Path $Java).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "fpkg-e2e-$([guid]::NewGuid())"
 New-Item -ItemType Directory $work | Out-Null
 $script:failures = 0
@@ -22,7 +24,7 @@ function Start-Tool($exe, $arguments, $log) {
 }
 function Invoke-Tool($exe, $arguments, $log) { $p = Start-Tool $exe $arguments $log; $p.WaitForExit(); $p.ExitCode }
 function Invoke-Analyzer($package, $password, $name) {
-    Invoke-Tool 'java' "-jar `"$Analyzer`" $package $password $name.pdf --no-network --ioc-json saida\$name.json" "a-$name"
+    Invoke-Tool $Java "-jar `"$Analyzer`" $package $password $name.pdf --no-network --ioc-json saida\$name.json" "a-$name"
 }
 function Edit-Byte($source, $target, [int]$index) {
     $bytes = [IO.File]::ReadAllBytes("$work\$source")
@@ -88,7 +90,7 @@ try {
     Edit-Byte 'sign.fpkg' 'sign-x.fpkg' -20
     $jobs = @{}
     foreach ($name in 'aes', 'hmac', 'sign', 'aes-x', 'hmac-x', 'sign-x') {
-        $jobs[$name] = Start-Tool 'java' "-jar `"$Analyzer`" $name.fpkg Senha@1 $name.pdf --no-network --ioc-json saida\$name.json" "a-$name"
+        $jobs[$name] = Start-Tool $Java "-jar `"$Analyzer`" $name.fpkg Senha@1 $name.pdf --no-network --ioc-json saida\$name.json" "a-$name"
     }
     $jobs.Values | ForEach-Object { $_.WaitForExit() }
     foreach ($name in 'aes', 'hmac', 'sign') {
@@ -106,6 +108,7 @@ try {
     Assert-That 'porta em escuta não vira conexão externa' (-not ($findings | Where-Object { $_.attackId -eq 'T1571' -and $_.detail -match '(0\.0\.0\.0|\[::\]):' }))
 
     Write-Host '== Uso incorreto'
+    Assert-That '--help mostra o uso' ((Invoke-Tool $Collector '--help' 'ajuda') -eq 0 -and (Select-String 'Uso: ForensicCollector' "$work\ajuda.out" -Quiet))
     Assert-That 'opção desconhecida: código 1' ((Invoke-Tool $Collector 'e.fpkg s --hmca' 'e1') -eq 1)
     Assert-That 'PFX inexistente: código 1' ((Invoke-Tool $Collector 'e.fpkg s --sign --pfx nada.pfx' 'e2') -eq 1)
     Assert-That 'senha do PFX errada: código 2' ((Invoke-Tool $Collector 'e.fpkg s --sign --pfx teste.pfx --pfx-pass x' 'e3') -eq 2)

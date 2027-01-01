@@ -13,7 +13,7 @@ public record EvidenceSelection(
 /// <summary>Andamento de um item da coleta. State: start, done, failed ou skipped.</summary>
 public record StepProgress(string Step, string State, string? Text = null, long Ms = 0);
 
-/// <summary>Executa a coleta. Usado pela linha de comando e pela interface gráfica.</summary>
+/// <summary>Executa a coleta.</summary>
 public static class EvidenceCollector
 {
     public static EvidencePackage Collect(EvidenceSelection selection, Action<string> log, Action<StepProgress>? report = null)

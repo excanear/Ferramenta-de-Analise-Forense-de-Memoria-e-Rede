@@ -338,6 +338,27 @@ aside h3 { margin-top: 18px; }
 .linked { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: none; text-align: left; }
 .linked:hover { border-color: var(--control); background: var(--raised); }
 
+/* Laudo. A folha é papel nos dois temas, como o PDF */
+.report { display: grid; grid-template-columns: minmax(0, 620px) minmax(200px, 300px); justify-content: space-between; gap: 40px 56px; max-width: 1240px; padding: 32px clamp(20px, 3vw, 44px) 48px; }
+.report form { display: flex; flex-direction: column; gap: 22px; }
+.report .intro { margin-top: -14px; color: var(--muted); font-size: 16px; }
+.report legend { padding: 0; font-weight: 500; }
+.exported { padding-top: 20px; border-top: 1px solid var(--line); }
+.exported li { padding: 14px 0 8px; }
+.exported li + li { border-top: 1px solid var(--line); }
+.exported code { display: block; margin-top: 4px; color: var(--muted); }
+.exported .actions { gap: 4px; margin-left: -10px; }
+.sheet { position: sticky; top: 32px; align-self: start; aspect-ratio: 210 / 297; padding: 22px 0 0 22px; overflow: hidden; border-radius: 2px; color: #1e2226;
+  background: repeating-linear-gradient(90deg, #241a05 0 1px, transparent 1px 7px) 22px 15px / 100% 7px no-repeat, repeating-linear-gradient(0deg, #241a05 0 1px, transparent 1px 7px) 15px 22px / 7px 100% no-repeat, var(--amber); }
+.sheet > div { display: flex; flex-direction: column; height: 100%; padding: 26px 18px; background: #fff; font-size: 12px; }
+.sheet-brand { display: flex; align-items: center; gap: 7px; margin-bottom: 40px; font-size: 10px; font-weight: 600; }
+.sheet-brand .logo { width: 16px; height: 16px; }
+.sheet strong { font-size: 28px; line-height: 1.15; overflow-wrap: anywhere; }
+.sheet-risk { margin-top: 8px; font-size: 14px; font-weight: 600; }
+.sheet [data-severity='High'] { color: #b3261e; }
+.sheet [data-severity='Medium'] { color: #994600; }
+.sheet [data-severity='Low'] { color: #23654c; }
+
 /* No tamanho de trabalho, só a lista e o detalhe rolam */
 @media (min-width: 901px) {
   .workspace main:has(.findings, .explorer) { overflow: hidden; }
@@ -365,6 +386,8 @@ aside h3 { margin-top: 18px; }
   .steps li button { align-items: center; padding: 8px; }
   .panel, .live { border-radius: 0; }
   .result { border: 0; }
+  .report { grid-template-columns: minmax(0, 1fr); }
+  .sheet { display: none; }
   .findings, .columns aside { grid-template-columns: minmax(0, 1fr); }
   .findings { height: auto; }
   .finding-list { border: 0; padding: 24px 20px 0; }

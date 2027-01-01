@@ -1,7 +1,8 @@
 import { ArrowLeft, Certificate, Eye, EyeSlash, FloppyDisk, Scan, Warning } from '@phosphor-icons/react';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { chooseCertificate, chooseOutput } from '../backend';
 import { items, protections, strength, validators, type Errors, type Form, type ItemId } from '../collection';
+import { Field } from '../parts';
 
 interface Props { form: Form; elevated: boolean; onChange: (form: Form) => void; onStart: () => void; onLeave: () => void }
 type StepProps = { form: Form; errors: Errors; set: (change: Partial<Form>) => void };
@@ -178,16 +179,5 @@ function Target({ form, errors, set }: StepProps) {
         {form.openCopy && <p className="warning"><Warning size={20} />Qualquer pessoa com acesso à pasta vai ler processos, usuários e conexões deste computador.</p>}
       </div>
     </>
-  );
-}
-
-type Aria = { id: string; 'aria-invalid': boolean; 'aria-describedby': string };
-function Field({ id, label, help, error, children }: { id: string; label: string; help?: string; error?: string; children: (aria: Aria) => ReactNode }) {
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      {children({ id, 'aria-invalid': !!error, 'aria-describedby': `${id}-help` })}
-      <p id={`${id}-help`} className={error ? 'error' : 'hint'} role={error ? 'alert' : undefined}>{error ?? help}</p>
-    </div>
   );
 }

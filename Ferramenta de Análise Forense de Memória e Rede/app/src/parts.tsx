@@ -1,5 +1,5 @@
 import { Check, Copy, LinkBreak, Minus } from '@phosphor-icons/react';
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { severityLabel, type Severity } from './analysis';
 import type { Stage } from './collection';
 
@@ -57,5 +57,16 @@ export function CustodyLine({ stages }: { stages: Stage[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+type Aria = { id: string; 'aria-invalid': boolean; 'aria-describedby': string };
+export function Field({ id, label, help, error, children }: { id: string; label: string; help?: string; error?: string; children: (aria: Aria) => ReactNode }) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {children({ id, 'aria-invalid': !!error, 'aria-describedby': `${id}-help` })}
+      <p id={`${id}-help`} className={error ? 'error' : 'hint'} role={error ? 'alert' : undefined}>{error ?? help}</p>
+    </div>
   );
 }

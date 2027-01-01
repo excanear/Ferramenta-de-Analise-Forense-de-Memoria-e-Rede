@@ -2,9 +2,14 @@ package com.dfir.analyzer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParser;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
-import java.io.File;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -18,7 +23,7 @@ public class ReportTest {
     }
 
     @Test
-    void reportIsCompleteAndInUtc(@TempDir Path dir) throws Exception {
+    void reportIsCompleteAndInUtc() throws Exception {
         EvidencePackage ev = HeuristicsTest.evidence();
         ev.TimestampUtc = new Date(1_798_729_200_000L); // 31/12/2026 15:00:00 UTC
         ev.Limitations.add("Item negado");
@@ -29,10 +34,9 @@ public class ReportTest {
         WmiSubscription w = new WmiSubscription(); w.ConsumerName = "MalWmi"; w.ConsumerType = "CommandLineEventConsumer"; ev.WmiSubscriptions.add(w);
         IfeoEntry e = new IfeoEntry(); e.ExeName = "sethc"; e.Debugger = "cmd"; ev.IfeoEntries.add(e);
 
-        File pdf = dir.resolve("r.pdf").toFile();
-        PdfReportGenerator.generate(pdf, ev, Heuristics.analyze(ev),
-                new PackageReader.Result(new byte[0], 2, PackageReader.Protection.HMAC, PackageReader.Signature.INVALID, null, null), Map.of());
-        PdfReader reader = new PdfReader(java.nio.file.Files.readAllBytes(pdf.toPath()));
+        byte[] pdf = PdfReportGenerator.generate(ev, Heuristics.analyze(ev),
+                new PackageReader.Result(new byte[0], 2, PackageReader.Protection.HMAC, PackageReader.Signature.INVALID, null, null), Map.of(), new Date());
+        PdfReader reader = new PdfReader(pdf);
         StringBuilder sb = new StringBuilder();
         for (int i = 1; i <= reader.getNumberOfPages(); i++) sb.append(new PdfTextExtractor(reader).getTextFromPage(i));
         String text = sb.toString().replaceAll("\\s+", "");
@@ -47,11 +51,34 @@ public class ReportTest {
     @Test
     void unsupportedCharactersStayVisible() {
         assertEquals("ação \\u6076.exe", PdfReportGenerator.pdfText("ação \u6076.exe"));
+        assertEquals("\\u202Egpj.exe", PdfReportGenerator.pdfText("\u202Egpj.exe")); // Inverte a leitura do nome
+    }
+
+    /** O que sai do aplicativo tem que ser o mesmo que sai da linha de comando. */
+    @Test
+    void exportsFromTheSavedAnalysis(@TempDir Path dir) throws Exception {
+        String evidence = "{\"TimestampUtc\":\"2026-12-31T15:00:00Z\",\"SystemInfo\":{\"Hostname\":\"PÇ-1\"},\"Processes\":[{\"Pid\":7,\"Name\":\"a.exe\",\"Path\":\"C:\\\\x\\\\a.exe\",\"SignatureStatus\":\"NotSigned\"}]}";
+        PackageReader.Result pkg = new PackageReader.Result(evidence.getBytes(StandardCharsets.UTF_8), 2, PackageReader.Protection.NONE, PackageReader.Signature.ABSENT, null, null);
+        byte[] analysis = AnalysisJson.toJson(AnalysisJson.analyze(pkg, false)).getBytes(StandardCharsets.UTF_8);
+        String pdf = dir.resolve("nova/r.pdf").toString(), json = dir.resolve("r.json").toString(), csv = dir.resolve("r.csv").toString();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertEquals(0, Export.run(new String[] {"--pdf", pdf, "--ioc-json", json, "--ioc-csv", csv}, new ByteArrayInputStream(analysis), out), out::toString);
+        assertEquals(3, JsonParser.parseString(out.toString(StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonArray("files").size());
+        List<Heuristics.Finding> direct = Heuristics.analyze(EvidenceAnalyzer.evidence(pkg));
+        assertEquals(Export.toCsv(direct), Files.readString(Path.of(csv)));
+        assertEquals(new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(direct), Files.readString(Path.of(json)));
+        assertTrue(new PdfTextExtractor(new PdfReader(Files.readAllBytes(Path.of(pdf)))).getTextFromPage(2).contains("offline"));
+        try (var files = Files.list(dir)) { assertEquals(3, files.count()); } // Nenhum .parcial
+
+        assertEquals(1, Export.run(new String[0], new ByteArrayInputStream(analysis), new ByteArrayOutputStream()));
+        assertEquals(1, Export.run(new String[] {"--pdf"}, new ByteArrayInputStream(analysis), new ByteArrayOutputStream()));
+        assertEquals(2, Export.run(new String[] {"--pdf", dir.resolve("x.pdf").toString()}, new ByteArrayInputStream("{}".getBytes()), new ByteArrayOutputStream()));
+        assertFalse(Files.exists(dir.resolve("x.pdf")));
     }
 
     @Test
     void csvKeepsValuesAndBlocksFormulas() {
-        String csv = EvidenceAnalyzer.toCsv(List.of(finding("a,\"b\""), finding("=HYPERLINK(1)")));
+        String csv = Export.toCsv(List.of(finding("a,\"b\""), finding("=HYPERLINK(1)")));
         assertTrue(csv.contains("\"a,\"\"b\"\"\""));
         assertTrue(csv.contains("\"'=HYPERLINK(1)\""));
     }

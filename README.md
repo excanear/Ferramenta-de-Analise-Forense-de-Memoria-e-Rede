@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🔍 DFIR Forensics Toolkit
+# DFIR Forensics Toolkit
 ### Ferramenta de Análise Forense de Memória e Rede
 
 [![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
@@ -8,9 +8,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows)](https://www.microsoft.com/windows)
 
-**Coleta evidências de processos, rede e persistência em computadores Windows e gera um relatório em PDF**
+**Coleta evidências de processos, rede e persistência em computadores Windows mostra por onde começar a investigar e gera o laudo em PDF**
 
 [Recursos](#-recursos-principais) • [Instalação](#-instalação-rápida) • [Uso](#-uso) • [Documentação](#-documentação) • [Contribuir](#-contribuindo)
+
+![Painel de um caso fictício, com o nível de risco e por onde começar](docs/painel.png)
 
 </div>
 
@@ -18,7 +20,7 @@
 
 ## 📖 Sobre o Projeto
 
-O **DFIR Forensics Toolkit** tem duas partes: um **coletor em C#**, com interface gráfica e linha de comando, que grava as evidências de um computador Windows em um pacote protegido; e um **analisador em Java**, que lê o pacote, aplica heurísticas e gera o relatório.
+O **DFIR Forensics Toolkit** é um aplicativo para Windows que coleta evidências, analisa e gera o laudo. Por dentro, ele usa dois programas que também funcionam sozinhos, pela linha de comando: um **coletor em C#**, que grava as evidências de um computador em um pacote protegido, e um **analisador em Java**, que lê o pacote e aplica as heurísticas.
 
 > **O que a ferramenta não faz:** ela não captura nem analisa o conteúdo da memória RAM. De "memória", ela registra os processos em execução no momento da coleta. Para um dump de RAM, use ferramentas como WinPmem e Volatility.
 
@@ -34,6 +36,21 @@ O **DFIR Forensics Toolkit** tem duas partes: um **coletor em C#**, com interfac
 
 ## ⚡ Recursos Principais
 
+### 🪟 Aplicativo
+
+- **Coleta** em três passos, com o andamento de cada item ao vivo e a opção de cancelar
+- **Painel:** nível de risco, integridade do pacote, o que faltou coletar e por onde começar
+- **Achados:** busca, filtros, evidência, quem iniciou o processo, por que importa e o que verificar
+- **Explorador:** árvore de processos, conexões e tudo o que inicia sozinho, com busca e ordenação
+- **Laudo:** PDF, JSON e CSV, com o SHA-256 de cada arquivo
+- Tema claro e escuro, uso só pelo teclado, e nenhum Java para instalar
+
+| Achados | Explorador |
+|---|---|
+| ![Lista de achados com o detalhe de um PowerShell oculto](docs/achados.png) | ![Árvore de processos com o detalhe do processo escolhido](docs/explorador.png) |
+
+![Capa, resumo e achados do laudo em PDF](docs/laudo-pdf.png)
+
 ### 🖥️ Coletor (C#)
 
 - Processos: caminho, linha de comando, processo pai, SHA-256 e assinatura, inclusive a dos arquivos do Windows, que fica em catálogos
@@ -45,7 +62,7 @@ O **DFIR Forensics Toolkit** tem duas partes: um **coletor em C#**, com interfac
 
 ### 📊 Analisador (Java)
 
-- Relatório PDF com todas as evidências coletadas, os achados e o mapeamento MITRE ATT&CK
+- Laudo em PDF com todas as evidências coletadas, os achados e o mapeamento MITRE ATT&CK
 - DNS reverso, país, ASN e organização dos IPs externos
 - Verificação da integridade e da assinatura do pacote
 - Exportação dos achados em JSON e CSV
@@ -55,49 +72,39 @@ O **DFIR Forensics Toolkit** tem duas partes: um **coletor em C#**, com interfac
 
 ## 🚀 Instalação Rápida
 
-### Pré-requisitos
+### Versão pronta
+
+Na página de [versões](https://github.com/excanear/Ferramenta-de-Analise-Forense-de-Memoria-e-Rede/releases), a partir da 2.0, há dois arquivos. Nenhum deles precisa de .NET ou Java instalado:
+
+| Arquivo | Para quê |
+|---|---|
+| `DFIR-Forensics-Toolkit-<versão>-setup.exe` | Instala no computador de quem analisa |
+| `DFIR-Forensics-Toolkit-win-x64.zip` | Roda sem instalar: extraia tudo e abra `dfir-forensics-toolkit.exe` |
+
+Para coletar em outro computador, leve só o `ForensicCollector.exe`, que está no `.zip`, em um pendrive. Os programas não têm assinatura digital, então o Windows pode mostrar um aviso na primeira vez.
+
+O aplicativo usa o WebView2, que já vem no Windows 11 e na maioria dos Windows 10; o instalador o baixa se faltar.
+
+### Compilação
 
 | Componente | Versão | Uso |
 |-----------|---------|-----|
 | **Windows** | 10/11 (64-bit) | Sistema operacional |
-| **.NET SDK** | 8.0+ | Compilar coletor |
-| **Java JDK** | 17+ | Compilar analisador |
+| **.NET SDK** | 8.0+ | Coletor |
+| **Java JDK** | 17+ | Analisador |
 | **Maven** | 3.6+ | Build do Java |
-
-### Versão pronta
-
-Se houver uma versão em [Releases](https://github.com/excanear/Ferramenta-de-Analise-Forense-de-Memoria-e-Rede/releases), baixe o `.zip` e extraia. Ele já traz `ForensicCollector.exe` e `analyzer.jar` e só precisa do Java 17 ou superior para a análise; .NET e Maven não são necessários.
-
-### Compilação
-
-Instale os pré-requisitos, baixe o código e entre na pasta do projeto:
+| **Node.js** | 24+ | Interface do aplicativo |
+| **Rust** | estável | Aplicativo, com as ferramentas de C++ do Visual Studio |
 
 ```powershell
-winget install Microsoft.DotNet.SDK.8 EclipseAdoptium.Temurin.17.JDK
+winget install Microsoft.DotNet.SDK.8 EclipseAdoptium.Temurin.17.JDK OpenJS.NodeJS Rustlang.Rustup
 git clone https://github.com/excanear/Ferramenta-de-Analise-Forense-de-Memoria-e-Rede.git
 cd "Ferramenta-de-Analise-Forense-de-Memoria-e-Rede\Ferramenta de Análise Forense de Memória e Rede"
 ```
 
-O Maven não está no winget: baixe em [maven.apache.org](https://maven.apache.org/download.cgi) e coloque a pasta `bin` dele no `PATH`. Os comandos abaixo partem da pasta do projeto.
+O Maven não está no winget: baixe em [maven.apache.org](https://maven.apache.org/download.cgi) e coloque a pasta `bin` dele no `PATH`. As ferramentas de C++ vêm com o [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), na opção "Desenvolvimento para desktop com C++". Os comandos abaixo partem da pasta do projeto.
 
-#### 1️⃣ Coletor (C#)
-```powershell
-cd collector-cs
-dotnet build -c Release
-```
-📦 Executável gerado: `collector-cs\bin\Release\net8.0-windows\ForensicCollector.exe`
-
-#### 2️⃣ Analisador (Java)
-```powershell
-cd analyzer-java
-mvn clean package
-```
-📦 JAR gerado: `analyzer-java\target\analyzer.jar`
-
-#### 🧪 Novo aplicativo (prévia da versão 2.0)
-
-Precisa também do [Node.js 24](https://nodejs.org/), do [Rust](https://rustup.rs/) e das ferramentas de C++ do Visual Studio. O WebView2, usado para mostrar a janela, já vem no Windows 11 e na maioria dos Windows 10.
-
+#### 1️⃣ Aplicativo completo
 ```powershell
 cd app
 npm ci
@@ -106,15 +113,27 @@ npm run app:build
 ```
 📦 Aplicativo: `target\release\dfir-forensics-toolkit.exe`, na raiz do repositório; o instalador fica em `target\release\bundle\nsis`. Durante o desenvolvimento, use `npm run app`.
 
-#### 3️⃣ Build Self-Contained (Opcional)
+#### 2️⃣ Só o coletor (C#)
 ```powershell
 cd collector-cs
+dotnet build -c Release
+```
+📦 Executável gerado: `collector-cs\bin\Release\net8.0-windows\ForensicCollector.exe`. Ele precisa do .NET 8; para um arquivo único, que roda em qualquer Windows 10 ou 11 de 64 bits:
+
+```powershell
 dotnet publish -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true `
   -p:DebugType=none `
   -p:IncludeNativeLibrariesForSelfExtract=true
 ```
-📦 Executável único: `collector-cs\bin\Release\net8.0-windows\win-x64\publish\ForensicCollector.exe`. Ele roda em computadores sem o .NET instalado. Para analisar pela interface, deixe o `analyzer.jar` na mesma pasta.
+📦 Executável único: `collector-cs\bin\Release\net8.0-windows\win-x64\publish\ForensicCollector.exe`
+
+#### 3️⃣ Só o analisador (Java)
+```powershell
+cd analyzer-java
+mvn clean package
+```
+📦 JAR gerado: `analyzer-java\target\analyzer.jar`
 
 ---
 
@@ -122,28 +141,19 @@ dotnet publish -c Release -r win-x64 --self-contained true `
 
 **Execute como administrador** para uma coleta completa. Sem isso a ferramenta funciona, mas não lê o caminho, o hash e a assinatura dos processos do sistema, e o relatório avisa o que faltou.
 
-### 🖱️ Modo Interface Gráfica (Recomendado)
+### 🪟 Aplicativo
 
-Execute o coletor sem argumentos:
+1. **Nova coleta:** escolha as evidências, a proteção e onde gravar. Ou use **Abrir pacote** para analisar um que veio de outro computador.
+2. **Analisar agora:** digite a senha do pacote. O Painel mostra por onde começar.
+3. **Laudo:** escolha os formatos e exporte.
 
-```powershell
-.\collector-cs\bin\Release\net8.0-windows\ForensicCollector.exe
-```
+A análise acontece na memória: a evidência decifrada só vai para o disco se você exportar o laudo, que não tem senha. A consulta de país e dono dos IPs vem desligada.
 
-Na primeira aba, escolha o arquivo de saída, a senha e as evidências, e clique no botão de coleta. Na segunda, escolha o pacote e gere o relatório. A terceira mostra o log.
+![Tela Laudo, com os formatos e o destino](docs/laudo.png)
 
-### 🧪 Novo aplicativo (prévia da versão 2.0)
+### ⌨️ Linha de Comando
 
-O aplicativo novo coleta e analisa, sem precisar do Java instalado:
-
-- **Coleta** em três passos, com o andamento de cada item ao vivo e a opção de cancelar.
-- **Painel:** nível de risco, integridade do pacote, o que faltou coletar e por onde começar.
-- **Achados:** busca, filtros, evidência, quem iniciou o processo, por que importa e o que verificar.
-- **Explorador:** árvore de processos, conexões e tudo o que inicia sozinho, com busca e ordenação.
-
-A análise acontece na memória: a evidência decifrada não é gravada em disco. A consulta de país e dono dos IPs vem desligada. O relatório em PDF e a exportação de IOCs ainda são feitos pela interface gráfica acima ou pela linha de comando; os pacotes são os mesmos.
-
-### ⌨️ Modo Linha de Comando
+O `ForensicCollector.exe` e o `analyzer.jar` estão no `.zip` da versão. Sem Java instalado, troque `java` por `.\runtime\bin\java.exe`, que vem junto.
 
 #### Coleta de Evidências
 ```powershell
@@ -183,6 +193,12 @@ Com `--json`, a análise completa sai na saída padrão, para uso por outros pro
 
 ```powershell
 java -jar analyzer.jar --json C:\Evidencias\caso001.fpkg - --no-network
+```
+
+Com `--export`, essa análise vira arquivos, sem pedir a senha de novo. Use o `cmd`, porque o PowerShell 5.1 altera os acentos entre um programa e outro:
+
+```bat
+java -jar analyzer.jar --json caso001.fpkg - --no-network | java -jar analyzer.jar --export --pdf laudo.pdf --ioc-csv achados.csv
 ```
 
 Sem `--no-network`, os IPs externos do pacote são enviados ao seu servidor DNS e ao `whois.cymru.com`. Em uma investigação sigilosa, use o modo offline.
@@ -236,15 +252,12 @@ Pacotes do coletor 1.0 ainda podem ser analisados, mas os processos ocultos e as
 ### Estrutura do Projeto
 ```
 Ferramenta de Análise Forense de Memória e Rede/
-├── app/                       # Novo aplicativo (Tauri)
+├── app/                       # Aplicativo (Tauri)
 │   ├── src/                  # Interface em React e TypeScript
-│   ├── src-tauri/            # Janela, arquivos e chamada do coletor, em Rust
+│   ├── src-tauri/            # Janela, arquivos e chamada dos dois programas, em Rust
 │   └── e2e/                  # Teste do aplicativo de verdade
-├── collector-cs/              # Coletor C# (WPF)
+├── collector-cs/              # Coletor C#, linha de comando
 │   ├── src/
-│   │   ├── UI/               # Interface gráfica
-│   │   │   ├── MainWindow.xaml
-│   │   │   └── MainWindow.xaml.cs
 │   │   ├── Collectors/       # Módulos de coleta
 │   │   ├── Models/           # Modelos de dados
 │   │   └── Security/         # Criptografia/Assinatura
@@ -258,6 +271,7 @@ Ferramenta de Análise Forense de Memória e Rede/
 └── scripts/                   # Scripts auxiliares
     ├── sign-exe.ps1          # Assinatura Authenticode do executável
     ├── app-resources.ps1     # Prepara o que vai dentro do aplicativo
+    ├── package.ps1           # Junta o instalador e o .zip da versão
     └── test-e2e.ps1          # Teste de ponta a ponta
 ```
 
@@ -284,10 +298,10 @@ powershell -ExecutionPolicy Bypass -File scripts\test-e2e.ps1
 ```
 
 ```powershell
-# Aplicativo novo, na pasta app
+# Aplicativo, na pasta app
 npm test                # Regras da interface
 npm run test:app        # Abre o aplicativo e faz coletas reais em uma pasta temporária
-npm run test:case       # Painel, Achados e Explorador com um pacote sintético de dez mil processos
+npm run test:case       # Painel, Achados, Explorador e Laudo com um pacote sintético de dez mil processos
 ```
 
 Os testes do analisador rodam junto com `mvn clean package`. O GitHub Actions executa tudo a cada mudança.
@@ -314,7 +328,7 @@ Contribuições são bem-vindas! Para contribuir:
 
 ## 📄 Licença
 
-Este projeto está licenciado sob a **Licença MIT** - veja o arquivo [LICENSE](LICENSE) para detalhes.
+Este projeto está licenciado sob a **Licença MIT** - veja o arquivo [LICENSE](LICENSE) para detalhes. As fontes IBM Plex, usadas no aplicativo e no PDF, seguem a SIL Open Font License 1.1.
 
 ---
 
@@ -355,6 +369,6 @@ Esta ferramenta é destinada **exclusivamente para uso legítimo** em:
 
 ### ⭐ Se este projeto foi útil, considere dar uma estrela!
 
-**DFIR Forensics Toolkit** • v1.1.0 • © 2025 Escanearcpl
+**DFIR Forensics Toolkit** • v2.0.0 • © 2025 Escanearcpl
 
 </div>

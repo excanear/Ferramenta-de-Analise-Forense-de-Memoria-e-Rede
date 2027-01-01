@@ -1,6 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Analysis } from './analysis';
+import type { Report, ReportFormat } from './report';
 import type { Form, ItemId, PackageInfo } from './collection';
 
 export interface SystemInfo { elevated: boolean; host: string; user: string; version: string; documents: string }
@@ -22,6 +23,12 @@ export async function analyzePackage(path: string, password: string, network: bo
   const json = await invoke<ArrayBuffer>('analyze_package', { path, password, network });
   return JSON.parse(new TextDecoder().decode(json));
 }
+
+/** O laudo sai da análise que está aberta, sem pedir a senha de novo. */
+export const exportReport = (base: string, formats: ReportFormat[], overwrite: boolean) => invoke<Report>('export_report', { base, formats, overwrite });
+export const chooseReport = (suggested: string) => invoke<string | null>('choose_report', { suggested });
+export const showReport = (path: string, folder: boolean) => invoke<void>('show_report', { path, folder });
+export const closeCase = () => invoke<void>('close_case');
 
 /** Devolve null quando a pessoa cancelou. */
 export function startCollection(form: Form, onStep: (event: StepEvent) => void) {

@@ -1,6 +1,6 @@
 use crate::cases;
 use serde::Serialize;
-use std::{ffi::OsStr, os::windows::ffi::OsStrExt, os::windows::process::CommandExt, path::PathBuf, process::Command};
+use std::{ffi::OsStr, os::windows::ffi::OsStrExt, os::windows::process::CommandExt, path::Path, path::PathBuf, process::Command};
 use tauri::{AppHandle, Manager, Window};
 use tauri_plugin_dialog::DialogExt;
 use windows_sys::Win32::UI::{
@@ -79,9 +79,18 @@ pub fn reveal_case(app: AppHandle, path: PathBuf) -> Result<(), String> {
     if !cases::load(&app).iter().any(|c| c.path == path) {
         return Err("Este pacote não está nos casos recentes.".into());
     }
+    show(&path, true)
+}
+
+/// Abre o arquivo no programa padrão, ou a pasta com ele selecionado.
+pub fn show(path: &Path, folder: bool) -> Result<(), String> {
     if !path.is_file() {
-        return Err("O pacote não está mais neste caminho.".into());
+        return Err("O arquivo não está mais neste caminho.".into());
     }
     // O Explorer exige as aspas só em volta do caminho; um caminho do Windows não contém aspas
-    Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
+    Command::new("explorer.exe")
+        .raw_arg(format!("{}\"{}\"", if folder { "/select," } else { "" }, path.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

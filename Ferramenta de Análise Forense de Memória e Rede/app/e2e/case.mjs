@@ -1,6 +1,7 @@
-// Painel, Achados e Explorador com um pacote sintético: dados hostis, assinatura inválida e dez mil processos.
+// Painel, Achados, Explorador e Laudo com um pacote sintético: dados hostis, assinatura inválida e dez mil processos.
 // Uso: node e2e/case.mjs [app.exe] [pasta das capturas]
-import { writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, withApp } from './harness.mjs';
 
@@ -127,7 +128,39 @@ await withApp(async ({ page, work, button, title, inspect }) => {
   await page.locator('.linked').click();
   check('da evidência para o achado', await page.locator('.detail').isVisible());
 
+  console.log('== Laudo');
+  await button('Laudo').click();
+  const target = page.getByLabel('Onde gravar', { exact: true });
+  check('sugere gravar ao lado do pacote', await target.inputValue() === join(work, 'sintetico-laudo'));
+  await page.getByLabel(/^PDF/).click();
+  await button('Exportar laudo').click();
+  check('sem formato não exporta', await page.getByText('Escolha ao menos um formato.').isVisible());
+  for (const format of [/^PDF/, /^JSON/, /^CSV/]) await page.getByLabel(format).click();
+  await target.fill('laudo');
+  await button('Exportar laudo').click();
+  check('destino incompleto: o foco vai para o campo', await page.evaluate(() => document.activeElement.id) === 'report-path');
+  const base = join(work, 'laudos', 'caso.v1');
+  await target.fill(`${base}.pdf`);
+  const wrote = await timed(async () => { await button('Exportar laudo').click(); await title('Arquivos gravados').waitFor({ timeout: 60_000 }); });
+  check(`três arquivos em ${wrote} ms`, readdirSync(join(work, 'laudos')).join() === 'caso.v1.csv,caso.v1.json,caso.v1.pdf', readdirSync(join(work, 'laudos')).join());
+  const pdf = readFileSync(`${base}.pdf`);
+  check('o SHA-256 na tela é o do arquivo', pdf.subarray(0, 5).toString() === '%PDF-' && await page.getByText(createHash('sha256').update(pdf).digest('hex').toUpperCase()).isVisible());
+  check('os achados são os da tela', JSON.parse(readFileSync(`${base}.json`, 'utf8')).length === 7);
+  check('a linha de custódia chega ao laudo', await page.locator('.custody li').last().getAttribute('data-state') === 'done');
+  await inspect('laudo');
+  const before = statSync(`${base}.pdf`).mtimeMs;
+  await button('Exportar laudo').click();
+  await page.getByText(/Estes arquivos já existem/).waitFor();
+  check('não substitui sem perguntar', statSync(`${base}.pdf`).mtimeMs === before);
+  await button('Substituir').click();
+  await title('Arquivos gravados').waitFor({ timeout: 60_000 });
+  check('substitui quando a pessoa confirma', statSync(`${base}.pdf`).mtimeMs > before && !existsSync(`${base}.pdf.parcial`));
+  const refused = await page.evaluate((path) => window.__TAURI_INTERNALS__.invoke('show_report', { path, folder: true }).then(() => '', String), path);
+  check('só abre o que o caso exportou', refused.includes('não saiu do caso'), refused);
+
   await button('Início').click();
+  const closed = await page.evaluate((base) => window.__TAURI_INTERNALS__.invoke('export_report', { base, formats: ['pdf'], overwrite: true }).then(() => '', String), base);
+  check('ao sair do caso, a análise deixa a memória', closed.includes('Nenhum caso aberto'), closed);
   await forget();
   check('o caso sai da lista', await page.getByText('FIN-07').count() === 0);
 });
