@@ -104,7 +104,7 @@ npm ci
 npm run collector   # Compila o coletor que vai dentro do aplicativo
 npm run app:build
 ```
-📦 Aplicativo: `app\src-tauri\target\release\dfir-forensics-toolkit.exe`; o instalador fica em `bundle\nsis`, na mesma pasta. Durante o desenvolvimento, use `npm run app`.
+📦 Aplicativo: `target\release\dfir-forensics-toolkit.exe`, na raiz do repositório; o instalador fica em `target\release\bundle\nsis`. Durante o desenvolvimento, use `npm run app`.
 
 #### 3️⃣ Build Self-Contained (Opcional)
 ```powershell

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const exe = resolve(process.argv[2] ?? 'src-tauri/target/release/dfir-forensics-toolkit.exe');
+const exe = resolve(process.argv[2] ?? '../../target/release/dfir-forensics-toolkit.exe');
 const shots = process.argv[3] && resolve(process.argv[3]);
 if (shots) mkdirSync(shots, { recursive: true });
 const axe = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
