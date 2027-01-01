@@ -72,6 +72,16 @@ try {
     $expected = @(Get-ScheduledTask).Count
     Assert-That "tarefas agendadas: $tasks de $expected" ($tasks -gt 0 -and [math]::Abs($tasks - $expected) -le 3)
 
+    Write-Host '== Andamento em JSON e seleção de itens'
+    $env:FPKG_PASSWORD = 'Senha@1'
+    $env:FPKG_PFX_PASSWORD = 'pw'
+    $code = Invoke-Tool $Collector 'parte.fpkg - --only startup,ifeo --progress-json --sign --pfx teste.pfx --pfx-pass - --log c4.log' 'parte'
+    Remove-Item Env:FPKG_PASSWORD, Env:FPKG_PFX_PASSWORD
+    $events = @(Get-Content "$work\parte.out" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json })
+    Assert-That 'cada linha é um evento, e a última é o pacote' ($code -eq 0 -and $events[-1].event -eq 'package' -and $events[-1].fingerprint -eq (Get-FileHash -InputStream ([IO.MemoryStream]::new($certificate.RawData))).Hash)
+    Assert-That 'só os itens pedidos foram coletados' ((@($events | Where-Object state -eq 'done').step -join ',') -eq 'startup,ifeo' -and @($events | Where-Object state -eq 'skipped').Count -eq 6)
+    Assert-That 'item desconhecido: código 1' ((Invoke-Tool $Collector 'e.fpkg s --only nada' 'e0') -eq 1)
+
     Write-Host '== Análise'
     Edit-Byte 'aes.fpkg' 'aes-x.fpkg' 5000
     Edit-Byte 'hmac.fpkg' 'hmac-x.fpkg' 5000

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,9 @@ using ForensicCollector.Collectors;
 using ForensicCollector.Security;
 
 namespace ForensicCollector;
+
+/// <summary>O pacote gravado e o que ficou de fora dele.</summary>
+public record CollectionResult(string Path, long Size, string Protection, string? Signer, string? Fingerprint, IReadOnlyList<string> Limitations);
 
 /// <summary>Uma coleta completa, pedida pela linha de comando ou pela interface gráfica.</summary>
 public class CollectionJob
@@ -19,7 +23,7 @@ public class CollectionJob
     public EvidenceSelection Selection { get; init; } = new();
 
     /// <summary>Gera o pacote ou lança uma exceção; nunca grava um pacote diferente do pedido.</summary>
-    public void Run(Action<string> log)
+    public CollectionResult Run(Action<string> log, Action<StepProgress>? report = null)
     {
         // Erros de configuração aparecem antes da coleta
         if (Protection != PackageFormat.Protection.None && string.IsNullOrEmpty(Password))
@@ -31,17 +35,17 @@ public class CollectionJob
         using X509Certificate2? certificate = PfxPath == null ? null : PackageFormat.LoadCertificate(PfxPath, PfxPassword);
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 
-        var evidence = EvidenceCollector.Collect(Selection, log);
+        var evidence = EvidenceCollector.Collect(Selection, log, report);
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(evidence, new JsonSerializerOptions { WriteIndented = true });
         byte[] package = PackageFormat.Pack(json, Password, Protection);
         if (certificate != null) package = PackageFormat.Sign(package, certificate);
 
         if (ExportJson)
         {
-            File.WriteAllBytes(jsonPath, json);
+            WriteWhole(jsonPath, json);
             log($"ATENÇÃO: JSON sem criptografia gravado em {jsonPath}");
         }
-        File.WriteAllBytes(output, package);
+        WriteWhole(output, package);
 
         log("Proteção: " + Protection switch
         {
@@ -51,5 +55,19 @@ public class CollectionJob
         } + (certificate != null ? $"; assinado por {certificate.Subject}" : "; sem assinatura digital"));
         foreach (var limitation in evidence.Limitations) log($"Limitação: {limitation}");
         log($"Pacote gerado: {output} ({package.Length / 1024.0:N1} KB)");
+        return new CollectionResult(output, package.Length, Protection.ToString(), certificate?.Subject,
+            certificate?.GetCertHashString(HashAlgorithmName.SHA256), evidence.Limitations);
+    }
+
+    /// <summary>Grava ao lado e troca no fim: uma interrupção não deixa um arquivo pela metade com o nome final.</summary>
+    private static void WriteWhole(string path, byte[] content)
+    {
+        string partial = path + ".parcial";
+        try
+        {
+            File.WriteAllBytes(partial, content);
+            File.Move(partial, path, overwrite: true);
+        }
+        finally { File.Delete(partial); }
     }
 }
