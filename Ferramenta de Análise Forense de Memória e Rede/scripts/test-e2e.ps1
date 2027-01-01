@@ -24,7 +24,7 @@ function Invoke-Tool($exe, $arguments, $log) { $p = Start-Tool $exe $arguments $
 function Invoke-Analyzer($package, $password, $name) {
     Invoke-Tool 'java' "-jar `"$Analyzer`" $package $password $name.pdf --no-network --ioc-json saida\$name.json" "a-$name"
 }
-function Edit-Byte($source, $target, $index) {
+function Edit-Byte($source, $target, [int]$index) {
     $bytes = [IO.File]::ReadAllBytes("$work\$source")
     if ($index -lt 0) { $index += $bytes.Length }
     $bytes[$index] = $bytes[$index] -bxor 1
