@@ -1,11 +1,13 @@
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Management;
 using System.IO;
+using System.Management;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
-using ForensicCollector.Models;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using ForensicCollector.Models;
+using ForensicCollector.Security;
 using ForensicCollector.Util;
 
 namespace ForensicCollector.Collectors;
@@ -13,94 +15,174 @@ namespace ForensicCollector.Collectors;
 [SupportedOSPlatform("windows")]
 public static class ProcessCollector
 {
-    public static List<ProcessInfo> CollectProcesses()
+    public static List<ProcessInfo> CollectProcesses(List<string> limitations)
     {
-        var processes = Process.GetProcesses();
         var withWindows = GetPidsWithWindows();
-        var ntPids = NtQuerySystemProcessPids();
-        var ntPidSet = new HashSet<int>(ntPids);
-
-        // WMI enrichment: ParentPID + CommandLine
-        var ppidMap = new Dictionary<int, int>();
-        var cmdMap = new Dictionary<int, string?>();
-        try
-        {
-            var searcher = new ManagementObjectSearcher("SELECT ProcessId, ParentProcessId, CommandLine FROM Win32_Process");
-            foreach (ManagementObject mo in searcher.Get())
-            {
-                int pid = Convert.ToInt32(mo["ProcessId"] ?? 0);
-                int ppid = Convert.ToInt32(mo["ParentProcessId"] ?? 0);
-                string? cmd = mo["CommandLine"] as string;
-                ppidMap[pid] = ppid;
-                cmdMap[pid] = cmd;
-            }
-        }
-        catch (Exception ex) { Logger.Warn("WMI Win32_Process", ex); }
+        var wmi = QueryWmi(limitations);
+        var files = new Dictionary<string, FileDetails>(StringComparer.OrdinalIgnoreCase);
 
         var list = new List<ProcessInfo>();
-        foreach (var p in processes)
+        foreach (var (pid, listed) in ListProcesses())
         {
-            string name = string.Empty;
-            string? path = null;
-            try { name = p.ProcessName; } catch (Exception ex) { Logger.Warn($"ProcessName PID={p.Id}", ex); }
-            try { path = p.MainModule?.FileName; } catch (Exception ex) { Logger.Warn($"MainModule PID={p.Id}", ex); }
             var info = new ProcessInfo
             {
-                Pid = p.Id,
-                Name = name,
-                Path = path,
-                HasWindow = withWindows.Contains(p.Id),
-                IsHiddenCandidate = !ntPidSet.Contains(p.Id),
-                ParentPid = ppidMap.TryGetValue(p.Id, out var pp) ? pp : 0,
-                CommandLine = cmdMap.TryGetValue(p.Id, out var cmdl) ? cmdl : null
+                Pid = pid,
+                Name = listed.Name,
+                ParentPid = listed.ParentPid,
+                Path = pid > 4 ? GetImagePath(pid) : null, // 0 e 4 são o próprio kernel
+                HasWindow = withWindows.Contains(pid),
+                CommandLine = wmi.GetValueOrDefault(pid)
             };
-
-            // Hash & signature
-            if (!string.IsNullOrEmpty(path) && File.Exists(path))
-            {
-                try
-                {
-                    using var fs = File.OpenRead(path);
-                    using var sha = SHA256.Create();
-                    var hash = sha.ComputeHash(fs);
-                    info.Sha256 = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
-                }
-                catch (Exception ex) { Logger.Warn($"SHA256 {path}", ex); }
-                try
-                {
-                    var cert = X509Certificate.CreateFromSignedFile(path);
-                    var cert2 = new X509Certificate2(cert);
-                    info.IsSigned = true;
-                    info.Publisher = cert2.Subject;
-                }
-                catch (Exception ex) { info.IsSigned = false; Logger.Warn($"Authenticode {path}", ex); }
-            }
+            AddFileDetails(info, files);
             list.Add(info);
         }
 
-        // Add processes present in NtQuery but not visible via Process API -> hidden candidates
-        var knownPids = processes.Select(x => x.Id).ToHashSet();
-        foreach (var pid in ntPids)
+        foreach (int pid in FindHiddenProcesses())
         {
-            if (!knownPids.Contains(pid))
+            var path = GetImagePath(pid);
+            var info = new ProcessInfo
             {
-                list.Add(new ProcessInfo
-                {
-                    Pid = pid,
-                    Name = "(desconhecido)",
-                    Path = null,
-                    HasWindow = false,
-                    IsHiddenCandidate = true
-                });
-            }
+                Pid = pid,
+                Name = path != null ? System.IO.Path.GetFileNameWithoutExtension(path) : "(desconhecido)",
+                Path = path,
+                IsHiddenCandidate = true
+            };
+            AddFileDetails(info, files);
+            list.Add(info);
         }
+
+        int withoutPath = list.Count(p => p.Path == null && p.Pid > 4);
+        if (withoutPath > 0)
+            limitations.Add($"Processos: {withoutPath} de {list.Count} sem caminho, hash e assinatura (acesso negado ou processo protegido).");
         return list.OrderBy(p => p.Pid).ToList();
+    }
+
+    /// <summary>
+    /// PIDs que existem para o kernel mas não aparecem na lista de processos, como
+    /// fazem rootkits que filtram a listagem. Só conta quem está vivo e ausente das
+    /// listas tiradas antes e depois, para não confundir com processos que abriram
+    /// ou fecharam durante a busca.
+    /// </summary>
+    public static List<int> FindHiddenProcesses()
+    {
+        var before = ListProcesses();
+        int last = Math.Max(0x10000, before.Keys.Max() + 0x4000);
+        var suspects = new List<int>();
+        for (int pid = 8; pid <= last; pid += 4) // PIDs são múltiplos de 4
+            if (!before.ContainsKey(pid) && IsRunning(pid))
+                suspects.Add(pid);
+
+        if (suspects.Count == 0) return suspects;
+        Thread.Sleep(200);
+        var after = ListProcesses();
+        return suspects.Where(pid => !after.ContainsKey(pid) && IsRunning(pid)).ToList();
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, pid);
+        if (handle == IntPtr.Zero) return false;
+        try { return WaitForSingleObject(handle, 0) == WAIT_TIMEOUT; } // Sinalizado = já terminou
+        finally { CloseHandle(handle); }
+    }
+
+    /// <summary>Lista de processos do kernel (NtQuerySystemInformation).</summary>
+    public static Dictionary<int, (string Name, int ParentPid)> ListProcesses()
+    {
+        const int SystemProcessInformation = 5;
+        const int STATUS_INFO_LENGTH_MISMATCH = unchecked((int)0xC0000004);
+        int size = 0x80000;
+        while (true)
+        {
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int status = NtQuerySystemInformation(SystemProcessInformation, buffer, size, out int needed);
+                if (status == STATUS_INFO_LENGTH_MISMATCH)
+                {
+                    size = Math.Max(size * 2, needed + 0x10000);
+                    continue;
+                }
+                if (status != 0)
+                    throw new Win32Exception($"NtQuerySystemInformation falhou: 0x{status:X8}");
+
+                var result = new Dictionary<int, (string, int)>();
+                IntPtr current = buffer;
+                while (true)
+                {
+                    var entry = Marshal.PtrToStructure<SYSTEM_PROCESS_INFORMATION>(current);
+                    int pid = (int)entry.UniqueProcessId;
+                    string name = pid == 0 ? "Idle"
+                        : entry.ImageName.Buffer == IntPtr.Zero ? "(sem nome)"
+                        : Marshal.PtrToStringUni(entry.ImageName.Buffer, entry.ImageName.Length / 2);
+                    result[pid] = (name, (int)entry.InheritedFromUniqueProcessId);
+                    if (entry.NextEntryOffset == 0) return result;
+                    current = IntPtr.Add(current, (int)entry.NextEntryOffset);
+                }
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+    }
+
+    private static Dictionary<int, string?> QueryWmi(List<string> limitations)
+    {
+        var commands = new Dictionary<int, string?>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process");
+            foreach (ManagementObject mo in searcher.Get())
+                using (mo)
+                    commands[Convert.ToInt32(mo["ProcessId"] ?? 0)] = mo["CommandLine"] as string;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("WMI Win32_Process", ex);
+            limitations.Add($"Processos: linhas de comando não coletadas ({ex.Message.Trim()}).");
+        }
+        return commands;
+    }
+
+    private record FileDetails(string? Sha256, FileSignature Signature);
+
+    private static void AddFileDetails(ProcessInfo info, Dictionary<string, FileDetails> cache)
+    {
+        if (info.Path == null) return;
+        if (!cache.TryGetValue(info.Path, out var details))
+        {
+            string? hash = null;
+            try
+            {
+                using var stream = new FileStream(info.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            }
+            catch (Exception ex) { Logger.Warn($"SHA256 {info.Path}", ex); }
+            details = new FileDetails(hash, Authenticode.Verify(info.Path));
+            cache[info.Path] = details;
+        }
+        info.Sha256 = details.Sha256;
+        info.SignatureStatus = details.Signature.Status.ToString();
+        info.IsSigned = details.Signature.Status == SignatureStatus.Valid;
+        info.Publisher = details.Signature.Publisher;
+    }
+
+    private static string? GetImagePath(int pid)
+    {
+        // Este acesso funciona sem administrador para quase todos os processos
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var path = new StringBuilder(32768);
+            int size = path.Capacity;
+            return QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+        }
+        finally { CloseHandle(handle); }
     }
 
     private static HashSet<int> GetPidsWithWindows()
     {
         var set = new HashSet<int>();
-        EnumWindows((hWnd, lParam) =>
+        EnumWindows((hWnd, _) =>
         {
             if (!IsWindowVisible(hWnd)) return true;
             GetWindowThreadProcessId(hWnd, out uint pid);
@@ -110,100 +192,60 @@ public static class ProcessCollector
         return set;
     }
 
-    private static List<int> NtQuerySystemProcessPids()
-    {
-        const int SystemProcessInformation = 5;
-        int status;
-        int bufferSize = 0x10000;
-        IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
-        try
-        {
-            while (true)
-            {
-                status = NtQuerySystemInformation(SystemProcessInformation, buffer, bufferSize, out int needed);
-                if (status == 0) break; // STATUS_SUCCESS
-                if (status == unchecked((int)0xC0000004)) // STATUS_INFO_LENGTH_MISMATCH
-                {
-                    bufferSize = Math.Max(bufferSize * 2, needed);
-                    Marshal.FreeHGlobal(buffer);
-                    buffer = Marshal.AllocHGlobal(bufferSize);
-                    continue;
-                }
-                // other error
-                return new List<int>();
-            }
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint SYNCHRONIZE = 0x100000;
+    private const uint WAIT_TIMEOUT = 0x102;
 
-            var pids = new List<int>();
-            IntPtr current = buffer;
-            while (true)
-            {
-                var spi = Marshal.PtrToStructure<SYSTEM_PROCESS_INFORMATION>(current);
-                pids.Add((int)spi.UniqueProcessId);
-                if (spi.NextEntryOffset == 0) break;
-                current = IntPtr.Add(current, (int)spi.NextEntryOffset);
-            }
-            return pids;
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn("NtQuerySystemInformation", ex);
-            return new List<int>();
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UNICODE_STRING
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
     }
 
+    // Só os campos iniciais; o restante não é usado
     [StructLayout(LayoutKind.Sequential)]
     private struct SYSTEM_PROCESS_INFORMATION
     {
         public uint NextEntryOffset;
         public uint NumberOfThreads;
-        private long Reserved1;
-        private long Reserved2;
-        private long Reserved3;
+        public long WorkingSetPrivateSize;
+        public uint HardFaultCount;
+        public uint NumberOfThreadsHighWatermark;
+        public ulong CycleTime;
         public long CreateTime;
         public long UserTime;
         public long KernelTime;
-        public IntPtr ImageName; // UNICODE_STRING* (we ignore)
+        public UNICODE_STRING ImageName;
         public int BasePriority;
         public IntPtr UniqueProcessId;
         public IntPtr InheritedFromUniqueProcessId;
-        public uint HandleCount;
-        public uint SessionId;
-        public IntPtr UniqueProcessKey;
-        public IntPtr PeakVirtualSize;
-        public IntPtr VirtualSize;
-        public uint PageFaultCount;
-        public IntPtr PeakWorkingSetSize;
-        public IntPtr WorkingSetSize;
-        public IntPtr QuotaPeakPagedPoolUsage;
-        public IntPtr QuotaPagedPoolUsage;
-        public IntPtr QuotaPeakNonPagedPoolUsage;
-        public IntPtr QuotaNonPagedPoolUsage;
-        public IntPtr PagefileUsage;
-        public IntPtr PeakPagefileUsage;
-        public IntPtr PrivatePageCount;
-        public long ReadOperationCount;
-        public long WriteOperationCount;
-        public long OtherOperationCount;
-        public long ReadTransferCount;
-        public long WriteTransferCount;
-        public long OtherTransferCount;
     }
 
     [DllImport("ntdll.dll")]
-    private static extern int NtQuerySystemInformation(int SystemInformationClass, IntPtr SystemInformation, int SystemInformationLength, out int ReturnLength);
+    private static extern int NtQuerySystemInformation(int infoClass, IntPtr info, int length, out int returnLength);
 
-    [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref int size);
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 }

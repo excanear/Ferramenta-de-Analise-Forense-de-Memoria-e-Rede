@@ -1,7 +1,6 @@
 using ForensicCollector.Models;
 using System.Runtime.Versioning;
 using System.IO;
-using ForensicCollector.Util;
 
 namespace ForensicCollector.Collectors;
 
@@ -11,8 +10,8 @@ public static class StartupCollector
     public static List<StartupItem> Collect()
     {
         var list = new List<StartupItem>();
-        try { list.AddRange(EnumDir("CurrentUser", Environment.GetFolderPath(Environment.SpecialFolder.Startup))); } catch (Exception ex) { Logger.Warn("Startup CurrentUser", ex); }
-        try { list.AddRange(EnumDir("AllUsers", Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup))); } catch (Exception ex) { Logger.Warn("Startup AllUsers", ex); }
+        list.AddRange(EnumDir("CurrentUser", Environment.GetFolderPath(Environment.SpecialFolder.Startup)));
+        list.AddRange(EnumDir("AllUsers", Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup)));
         return list;
     }
 
@@ -22,6 +21,7 @@ public static class StartupCollector
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return items;
         foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
         {
+            if (string.Equals(Path.GetFileName(f), "desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
             items.Add(new StartupItem
             {
                 Scope = scope,

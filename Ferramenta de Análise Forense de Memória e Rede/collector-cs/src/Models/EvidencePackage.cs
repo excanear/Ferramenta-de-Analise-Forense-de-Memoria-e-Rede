@@ -12,6 +12,8 @@ public class EvidencePackage
     public List<StartupItem> StartupItems { get; set; } = new();
     public List<IfeoEntry> IfeoEntries { get; set; } = new();
     public AppInitInfo AppInit { get; set; } = new();
+    /// <summary>O que não pôde ser coletado. Aparece no relatório.</summary>
+    public List<string> Limitations { get; set; } = new();
 }
 
 public class SystemInfo
@@ -19,6 +21,7 @@ public class SystemInfo
     public string Hostname { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
     public string OsVersion { get; set; } = string.Empty;
+    public bool IsElevated { get; set; }
 }
 
 public class ProcessInfo
@@ -31,7 +34,8 @@ public class ProcessInfo
     public int ParentPid { get; set; }
     public string? CommandLine { get; set; }
     public string? Sha256 { get; set; }
-    public bool IsSigned { get; set; }
+    public bool IsSigned { get; set; } // true só quando SignatureStatus é Valid
+    public string SignatureStatus { get; set; } = "Unknown"; // Valid/NotSigned/Invalid/Unknown
     public string? Publisher { get; set; }
 }
 
