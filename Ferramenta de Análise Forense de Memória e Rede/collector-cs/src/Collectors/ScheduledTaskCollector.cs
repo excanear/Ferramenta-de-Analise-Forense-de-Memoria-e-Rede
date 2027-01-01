@@ -1,61 +1,71 @@
-using System.Xml;
-using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Xml.Linq;
 using ForensicCollector.Models;
 using ForensicCollector.Util;
 
 namespace ForensicCollector.Collectors;
 
+/// <summary>
+/// Lê as tarefas pela API do Agendador. Ela funciona sem administrador, ao
+/// contrário da pasta System32\Tasks, e mostra o que o usuário pode ver.
+/// </summary>
 [SupportedOSPlatform("windows")]
 public static class ScheduledTaskCollector
 {
-    public static List<ScheduledTaskEntry> Collect()
+    private const int TASK_ENUM_HIDDEN = 1;
+
+    /// <summary>Uma entrada por programa executado; tarefas sem programa também entram.</summary>
+    public static List<ScheduledTaskEntry> Collect(List<string> limitations)
     {
-        var tasks = new List<ScheduledTaskEntry>();
+        var type = Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!;
+        dynamic service = Activator.CreateInstance(type)!;
         try
         {
-            string baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "Tasks");
-            if (!Directory.Exists(baseDir)) return tasks;
-            foreach (var file in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
-            {
-                try
-                {
-                    var xml = new XmlDocument();
-                    xml.Load(file);
-                    var entry = new ScheduledTaskEntry
-                    {
-                        TaskPath = "\\" + Path.GetRelativePath(baseDir, file).Replace(Path.DirectorySeparatorChar, '\\'),
-                        Name = Path.GetFileName(file),
-                        Enabled = GetBool(xml, "/Task/Settings/Enabled") ?? true,
-                        ExecPath = GetText(xml, "/Task/Actions/Exec/Command") ?? string.Empty,
-                        Arguments = GetText(xml, "/Task/Actions/Exec/Arguments") ?? string.Empty
-                    };
-                    tasks.Add(entry);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn($"Scheduled Task parse: {file}", ex);
-                }
-            }
+            service.Connect();
+            var entries = new List<ScheduledTaskEntry>();
+            int failures = 0;
+            CollectFolder(service.GetFolder("\\"), entries, ref failures);
+            if (failures > 0)
+                limitations.Add($"Tarefas agendadas: {failures} não puderam ser lidas.");
+            return entries;
         }
-        catch (Exception ex)
+        finally { Marshal.FinalReleaseComObject(service); }
+    }
+
+    private static void CollectFolder(dynamic folder, List<ScheduledTaskEntry> entries, ref int failures)
+    {
+        try
         {
-            Logger.Warn("Scheduled Tasks enumeration", ex);
+            foreach (dynamic task in folder.GetTasks(TASK_ENUM_HIDDEN))
+            {
+                try { entries.AddRange(Parse((string)task.Path, (string)task.Name, (bool)task.Enabled, (string)task.Xml)); }
+                catch (Exception ex) { failures++; Logger.Warn("Tarefa agendada", ex); }
+            }
+            foreach (dynamic child in folder.GetFolders(0))
+                CollectFolder(child, entries, ref failures);
         }
-        return tasks;
+        catch (Exception ex) { failures++; Logger.Warn("Pasta de tarefas", ex); }
     }
 
-    private static string? GetText(XmlDocument doc, string xpath)
+    public static List<ScheduledTaskEntry> Parse(string path, string name, bool enabled, string xml)
     {
-        var node = doc.SelectSingleNode(xpath);
-        return node?.InnerText;
-    }
+        // O XML usa um namespace; aqui só importa o nome local dos elementos
+        var actions = XDocument.Parse(xml).Descendants().Where(e => e.Name.LocalName == "Exec").Select(exec =>
+        {
+            string Value(string element) =>
+                exec.Elements().FirstOrDefault(e => e.Name.LocalName == element)?.Value.Trim() ?? string.Empty;
+            return (Command: Environment.ExpandEnvironmentVariables(Value("Command")), Arguments: Value("Arguments"));
+        }).ToList();
+        if (actions.Count == 0) actions.Add((string.Empty, string.Empty)); // Só aciona componentes COM
 
-    private static bool? GetBool(XmlDocument doc, string xpath)
-    {
-        var t = GetText(doc, xpath);
-        if (t == null) return null;
-        if (bool.TryParse(t, out var b)) return b;
-        return null;
+        return actions.Select(a => new ScheduledTaskEntry
+        {
+            TaskPath = path,
+            Name = name,
+            Enabled = enabled,
+            ExecPath = a.Command,
+            Arguments = a.Arguments
+        }).ToList();
     }
 }

@@ -1,139 +1,125 @@
-using System.Diagnostics;
 using System.IO;
-using System.Net;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Windows;
-using ForensicCollector.Models;
-using ForensicCollector.Collectors;
 using ForensicCollector.Security;
-using ForensicCollector.Util;
 using ForensicCollector.UI;
+using ForensicCollector.Util;
 
 namespace ForensicCollector;
 
-class Program
+public static class Program
 {
+    public const string PasswordVariable = "FPKG_PASSWORD";
+
+    private const string Usage = """
+        Uso: ForensicCollector <saida.fpkg> <senha> [opções]
+             ForensicCollector            (abre a interface gráfica)
+
+        Use - no lugar da senha para lê-la da variável de ambiente FPKG_PASSWORD.
+
+        Opções:
+          --no-encrypt           Não criptografa o pacote
+          --hmac                 Com --no-encrypt: protege a integridade com HMAC-SHA256
+          --sign                 Assina o pacote; exige --pfx
+          --pfx <arquivo>        Certificado PFX/P12 com a chave privada
+          --pfx-pass <senha>     Senha do certificado
+          --json                 Grava também um .json SEM criptografia ao lado do pacote
+          --log <arquivo>        Arquivo de log de erros
+          --log-level <nível>    off, warn ou info
+          -h, --help             Mostra esta ajuda
+
+        Código de saída: 0 = pacote gerado, 1 = uso incorreto, 2 = falha.
+        Exemplo: ForensicCollector evidencias.fpkg MinhaSenhaForte!
+        """;
+
     [DllImport("kernel32.dll")]
-    private static extern bool AttachConsole(int dwProcessId);
-    private const int ATTACH_PARENT_PROCESS = -1;
+    private static extern bool FreeConsole();
 
     [STAThread]
-    static int Main(string[] args)
+    public static int Main(string[] args)
     {
-        // If no arguments, launch GUI
         if (args.Length == 0)
         {
+            FreeConsole(); // A interface gráfica não precisa da janela de console
             var app = new App();
             app.InitializeComponent();
-            app.Run();
+            return app.Run();
+        }
+
+        try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { }
+        if (args.Contains("--help") || args.Contains("-h"))
+        {
+            Console.WriteLine(Usage);
             return 0;
         }
-        
-        // CLI mode: WinExe não tem console próprio; anexa ao console do processo
-        // pai (p/ a saída aparecer quando executado de um terminal) e define
-        // UTF-8 de forma tolerante — set OutputEncoding sem console lança
-        // IOException e derrubava o modo CLI.
-        AttachConsole(ATTACH_PARENT_PROCESS);
-        try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { }
-        
-        if (args.Length < 2 || args.Contains("--help") || args.Contains("-h"))
+
+        CollectionJob job;
+        try { job = ParseArguments(args); }
+        catch (ArgumentException ex)
         {
-            Console.WriteLine("Uso: ForensicCollector <arquivo_saida.fpkg> <senha> [--json] [--no-encrypt] [--hmac] [--sign --pfx <file.pfx> --pfx-pass <senhaPfx>] [--log <caminho>] [--log-level <off|warn|info>]");
-            Console.WriteLine("      ForensicCollector (sem argumentos para abrir a interface gráfica)");
-            Console.WriteLine("");
-            Console.WriteLine("Exemplo CLI: ForensicCollector evidencias.fpkg MinhaSenhaForte! --json");
-            Console.WriteLine("Exemplo GUI: ForensicCollector");
+            Console.Error.WriteLine($"Erro: {ex.Message}\n\n{Usage}");
             return 1;
         }
 
-        string outputPath = args[0];
-        string password = args[1];
-        bool outputJson = args.Contains("--json");
-        bool noEncrypt = args.Contains("--no-encrypt");
-        bool useHmac = args.Contains("--hmac");
-        bool sign = args.Contains("--sign");
-        string? pfxPath = GetArgValue(args, "--pfx");
-        string? pfxPass = GetArgValue(args, "--pfx-pass");
-
-        // Logging config
-        string? logPath = GetArgValue(args, "--log");
-        string? logLevel = GetArgValue(args, "--log-level");
-        Logger.Configure(logPath, logLevel);
-
-        Console.WriteLine("Coletando evidências... Isto pode levar alguns segundos.");
-
-            var evidence = new EvidencePackage
+        try
         {
-            TimestampUtc = DateTime.UtcNow,
-            SystemInfo = new SystemInfo
-            {
-                Hostname = Environment.MachineName,
-                Username = Environment.UserName,
-                OsVersion = Environment.OSVersion.VersionString
-            },
-            Processes = ProcessCollector.CollectProcesses(),
-            Connections = NetworkCollector.CollectConnections(),
-                Registry = RegistryCollector.CollectPersistence(),
-                ScheduledTasks = ScheduledTaskCollector.Collect(),
-                WmiSubscriptions = WmiPersistenceCollector.Collect(),
-                StartupItems = StartupCollector.Collect(),
-                IfeoEntries = IfeoCollector.Collect(),
-                AppInit = AppInitCollector.Collect()
-        };
-
-        var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
-        string json = JsonSerializer.Serialize(evidence, jsonOptions);
-
-        if (outputJson)
-        {
-            var jsonPath = Path.ChangeExtension(outputPath, ".json");
-            Directory.CreateDirectory(Path.GetDirectoryName(jsonPath)!);
-            File.WriteAllText(jsonPath, json, Encoding.UTF8);
+            Console.WriteLine("Coletando evidências. Isto pode levar alguns segundos.");
+            job.Run(Console.WriteLine);
+            return 0;
         }
-
-        byte[] data = Encoding.UTF8.GetBytes(json);
-        byte[] packageBytes;
-        if (noEncrypt)
+        catch (Exception ex)
         {
-            packageBytes = PackageFormat.WrapUnencrypted(data, password, useHmac);
+            Logger.Warn("Coleta", ex);
+            Console.Error.WriteLine($"Erro: {ex.Message.Trim()}\nNenhum pacote foi concluído.");
+            return 2;
         }
-        else
-        {
-            packageBytes = PackageFormat.EncryptAndWrap(data, password);
-        }
-
-        if (sign)
-        {
-            if (string.IsNullOrEmpty(pfxPath) || !File.Exists(pfxPath))
-            {
-                Console.Error.WriteLine("Assinatura solicitada, mas PFX não encontrado.");
-            }
-            else
-            {
-                try
-                {
-                    packageBytes = PackageFormat.AppendSignature(packageBytes, pfxPath!, pfxPass);
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine($"Falha ao assinar pacote: {ex.Message}");
-                }
-            }
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-        File.WriteAllBytes(outputPath, packageBytes);
-        Console.WriteLine($"Pacote gerado: {outputPath}");
-        return 0;
     }
 
-    static string? GetArgValue(string[] args, string key)
+    public static CollectionJob ParseArguments(string[] args)
     {
-        var idx = Array.IndexOf(args, key);
-        if (idx >= 0 && idx + 1 < args.Length) return args[idx + 1];
-        return null;
+        if (args.Length < 2 || args[0].StartsWith("--") || args[1].StartsWith("--"))
+            throw new ArgumentException("Informe o arquivo de saída e a senha.");
+
+        bool noEncrypt = false, hmac = false, sign = false, json = false;
+        string? pfx = null, pfxPassword = null, log = null, logLevel = null;
+        for (int i = 2; i < args.Length; i++)
+        {
+            string option = args[i];
+            string Next() => ++i < args.Length ? args[i] : throw new ArgumentException($"Falta o valor de {option}.");
+            switch (option)
+            {
+                case "--no-encrypt": noEncrypt = true; break;
+                case "--hmac": hmac = true; break;
+                case "--sign": sign = true; break;
+                case "--json": json = true; break;
+                case "--pfx": pfx = Next(); break;
+                case "--pfx-pass": pfxPassword = Next(); break;
+                case "--log": log = Next(); break;
+                case "--log-level": logLevel = Next(); break;
+                default: throw new ArgumentException($"Opção desconhecida: {option}");
+            }
+        }
+        if (sign && pfx == null) throw new ArgumentException("--sign exige --pfx <arquivo>.");
+        if (pfx != null && !sign) throw new ArgumentException("--pfx só tem efeito com --sign.");
+        if (pfx != null && !File.Exists(pfx)) throw new ArgumentException($"PFX não encontrado: {pfx}");
+        if (logLevel is not (null or "off" or "warn" or "info")) throw new ArgumentException("--log-level aceita off, warn ou info.");
+
+        string password = args[1];
+        if (password == "-")
+            password = Environment.GetEnvironmentVariable(PasswordVariable)
+                ?? throw new ArgumentException($"A variável de ambiente {PasswordVariable} não está definida.");
+        Logger.Configure(log, logLevel);
+
+        return new CollectionJob
+        {
+            OutputPath = args[0],
+            Password = password,
+            // O AES-GCM já garante a integridade, então --hmac só muda o pacote aberto
+            Protection = !noEncrypt ? PackageFormat.Protection.Encrypted
+                : hmac ? PackageFormat.Protection.Hmac : PackageFormat.Protection.None,
+            ExportJson = json,
+            PfxPath = pfx,
+            PfxPassword = pfxPassword
+        };
     }
 }

@@ -1,0 +1,15 @@
+# Compilação
+bin/
+obj/
+target/
+dependency-reduced-pom.xml
+.vs/
+.idea/
+*.user
+
+# Evidências, relatórios e certificados nunca devem ir para o repositório
+*.fpkg
+*.pfx
+*.p12
+*.pdf
+*.log

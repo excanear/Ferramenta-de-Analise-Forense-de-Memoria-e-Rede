@@ -20,7 +20,7 @@ namespace ForensicCollector.Util
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                     _logPath = path;
                 }
-                catch { }
+                catch (Exception ex) { Console.Error.WriteLine($"Log não pode ser gravado em {path}: {ex.Message}"); }
             }
             if (!string.IsNullOrWhiteSpace(level))
             {

@@ -1,172 +1,165 @@
 package com.dfir.analyzer;
 
-import java.net.InetAddress;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public class Heuristics {
     public static class Finding {
         public String severity; // High/Medium/Low
         public String summary;
         public String detail;
-        public String attackId; // MITRE ATT&CK technique id
+        public String attackId; // Técnica do MITRE ATT&CK; vazio quando não há uma que se aplique
         public String attackTactic;
     }
 
+    // Lugares em que um programa pode se instalar sem ser administrador
+    private static final Pattern USER_FOLDER = Pattern.compile(
+            "\\\\(users|appdata|temp|tmp)\\\\|%(appdata|localappdata|temp|tmp|userprofile|public)%", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SCRIPT = Pattern.compile(
+            "\\.(bat|cmd|js|jse|vbs|vbe|wsf|hta|ps1)(?![\\w.])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern POWERSHELL = Pattern.compile("\\b(powershell|pwsh)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern POWERSHELL_EVASION = Pattern.compile(
+            "\\s[-/](e|ec|en|enc\\w*)\\s+[a-z0-9+/=]{16,}|\\s[-/]w(in\\w*)?\\s+(hidden|1)\\b|downloadstring|downloadfile|frombase64string|\\biex\\b|invoke-expression",
+            Pattern.CASE_INSENSITIVE);
+    private static final int SAME_DESTINATION_LIMIT = 5;
+
     public static List<Finding> analyze(EvidencePackage ev) {
         List<Finding> out = new ArrayList<>();
-        Set<Integer> pidsNoWindow = new HashSet<>();
-        for (ProcessInfo p : ev.Processes) if (!p.HasWindow) pidsNoWindow.add(p.Pid);
-
-        Map<String, Integer> connCounts = new HashMap<>();
-        for (ConnectionInfo c : ev.Connections) {
-            if (c.Protocol.equals("TCP") && isExternalIp(c.RemoteAddress)) {
-                boolean commonPort = (c.RemotePort == 80 || c.RemotePort == 443);
-                boolean noWindow = pidsNoWindow.contains(c.Pid);
-                if (noWindow && !commonPort) {
-                    out.add(f("High", "Processo sem janela conectado externamente", String.format("PID %d (%s) => %s:%d", c.Pid, nullToEmpty(c.ProcessName), c.RemoteAddress, c.RemotePort), "T1041", "Exfiltration"));
-                } else if (!commonPort) {
-                    out.add(f("Medium", "Conexão externa incomum", String.format("PID %d (%s) => %s:%d", c.Pid, nullToEmpty(c.ProcessName), c.RemoteAddress, c.RemotePort), "T1071", "Command and Control"));
-                }
-            }
-            // Beaconing heuristic (snapshot): multiple connections to same remote by same PID
-            String key = c.Pid + "|" + c.RemoteAddress + "|" + c.RemotePort;
-            connCounts.put(key, connCounts.getOrDefault(key, 0) + 1);
-        }
-
-        for (Map.Entry<String, Integer> e : connCounts.entrySet()) {
-            if (e.getValue() >= 5) {
-                String[] parts = e.getKey().split("\\|");
-                int pid = Integer.parseInt(parts[0]);
-                String ip = parts[1];
-                int port = Integer.parseInt(parts[2]);
-                out.add(f("Medium", "Múltiplas conexões para o mesmo destino (possível beaconing)", String.format("PID %d => %s:%d (%d conexões)", pid, ip, port, e.getValue()), "T1071", "Command and Control"));
-            }
-        }
-
-        // Tarefas agendadas suspeitas
-        if (ev.ScheduledTasks != null) {
-            for (ScheduledTaskEntry t : ev.ScheduledTasks) {
-                String path = (t.ExecPath == null ? "" : t.ExecPath).toLowerCase(Locale.ROOT);
-                if (path.contains("appdata") || path.contains("temp") || path.contains("\\users\\")) {
-                    out.add(f("Medium", "Tarefa agendada executando em pasta de usuário", String.format("%s => %s %s", t.TaskPath, t.ExecPath, nullToEmpty(t.Arguments)), "T1053", "Execution"));
-                }
-                if (path.endsWith(".bat") || path.endsWith(".js") || path.endsWith(".vbs")) {
-                    out.add(f("Low", "Tarefa agendada executando script", String.format("%s => %s %s", t.TaskPath, t.ExecPath, nullToEmpty(t.Arguments)), "T1059", "Execution"));
-                }
-            }
-        }
-
-        // WMI persistência
-                // Startup folders
-                if (ev.StartupItems != null) {
-                    for (StartupItem si : ev.StartupItems) {
-                        String p = si.Path == null ? "" : si.Path.toLowerCase(Locale.ROOT);
-                        if (p.contains("appdata") || p.contains("temp") || p.contains("\\users\\")) {
-                            out.add(f("Medium", "Item de inicialização em pasta de usuário", String.format("%s => %s", si.Scope, si.Path), "T1060", "Persistence"));
-                        }
-                        if (si.IsLink && (p.endsWith(".lnk"))) {
-                            out.add(f("Low", "Atalho em inicialização", String.format("%s => %s", si.Scope, si.Path), "T1204", "Execution"));
-                        }
-                    }
-                }
-
-                // IFEO
-                if (ev.IfeoEntries != null) {
-                    for (IfeoEntry e : ev.IfeoEntries) {
-                        if (e.Debugger != null && !e.Debugger.isBlank()) {
-                            out.add(f("High", "IFEO Debugger configurado", String.format("%s => %s", e.ExeName, e.Debugger), "T1112", "Defense Evasion"));
-                        }
-                    }
-                }
-
-                // AppInit_DLLs
-                if (ev.AppInit != null) {
-                    if (ev.AppInit.LoadAppInitDlls && ev.AppInit.AppInitDlls != null && !ev.AppInit.AppInitDlls.isBlank()) {
-                        String dlls = ev.AppInit.AppInitDlls.toLowerCase(Locale.ROOT);
-                        if (dlls.contains("appdata") || dlls.contains("temp") || dlls.contains("\\users\\")) {
-                            out.add(f("High", "AppInit_DLLs carregando DLLs em pasta suspeita", "DLLs=" + ev.AppInit.AppInitDlls, "T1103", "Persistence"));
-                        } else {
-                            out.add(f("Medium", "AppInit_DLLs configurado", "DLLs=" + ev.AppInit.AppInitDlls, "T1103", "Persistence"));
-                        }
-                    }
-                }
-        if (ev.WmiSubscriptions != null) {
-            for (WmiSubscription w : ev.WmiSubscriptions) {
-                String cmd = (w.CommandLine == null ? "" : w.CommandLine).toLowerCase(Locale.ROOT);
-                String script = (w.ScriptText == null ? "" : w.ScriptText).toLowerCase(Locale.ROOT);
-                if ((cmd.contains("appdata") || cmd.contains("temp") || cmd.contains("\\users\\")) ||
-                    (script.contains("powershell") || script.contains("cscript") || script.contains("wscript"))) {
-                    out.add(f("High", "Assinatura WMI suspeita", String.format("Filter=%s Consumer=%s Type=%s", w.FilterName, w.ConsumerName, w.ConsumerType), "T1047", "Execution"));
-                }
-            }
-        }
-
-        for (RunKeyEntry r : ev.Registry.RunKeys) {
-            String v = r.Value.toLowerCase(Locale.ROOT);
-            if (v.contains("appdata") || v.contains("temp") || v.contains("\\users\\")) {
-                out.add(f("Medium", "Persistência em pasta de usuário", String.format("%s \\ %s = %s", r.Hive, r.KeyPath, r.Value), "T1060", "Persistence"));
-            }
-            if (v.endsWith(".bat") || v.endsWith(".js") || v.endsWith(".vbs")) {
-                out.add(f("Low", "Script em chave de execução", String.format("%s \\ %s = %s", r.Hive, r.KeyPath, r.Value), "T1059", "Execution"));
-            }
-        }
-
-        for (ServiceEntry s : ev.Registry.Services) {
-            String p = s.ImagePath == null ? "" : s.ImagePath.toLowerCase(Locale.ROOT);
-            if (s.StartType == 2) {
-                if (p.contains("temp") || p.contains("appdata") || p.contains("\\users\\")) {
-                    out.add(f("High", "Serviço auto-inicializável em pasta suspeita", String.format("%s (%s)", s.Name, s.ImagePath), "T1543", "Persistence"));
-                }
-            }
-        }
-
-        for (ProcessInfo p : ev.Processes) {
-            if (p.IsHiddenCandidate) {
-                out.add(f("High", "Processo potencialmente oculto", String.format("PID %d (%s) caminho=%s", p.Pid, p.Name, nullToEmpty(p.Path)), "T1057", "Discovery"));
-            }
-            if (p.CommandLine != null && p.CommandLine.toLowerCase(Locale.ROOT).contains("powershell")) {
-                out.add(f("Medium", "Processo executando powershell", String.format("PID %d (%s) cmd=%s", p.Pid, p.Name, p.CommandLine), "T1059", "Execution"));
-            }
-            if (p.IsSigned == false) {
-                out.add(f("Low", "Binário não assinado", String.format("PID %d (%s) hash=%s", p.Pid, p.Name, nullToEmpty(p.Sha256)), "T1036", "Defense Evasion"));
-            }
-        }
+        connections(ev, out);
+        persistence(ev, out);
+        processes(ev, out);
         return out;
     }
 
-    private static boolean isExternalIp(String ip) {
-        if (ip == null || ip.isBlank()) return false;
-        try {
-            InetAddress addr = InetAddress.getByName(ip);
-            byte[] b = addr.getAddress();
-            int first = b[0] & 0xFF;
-            int second = b[1] & 0xFF;
-            // RFC1918 + loopback
-            if (first == 10) return false;
-            if (first == 172 && (second >= 16 && second <= 31)) return false;
-            if (first == 192 && second == 168) return false;
-            if (first == 127) return false;
-            return true;
-        } catch (Exception e) {
-            return false;
+    private static void connections(EvidencePackage ev, List<Finding> out) {
+        Map<Integer, ProcessInfo> processes = new HashMap<>();
+        for (ProcessInfo p : ev.Processes) processes.put(p.Pid, p);
+
+        Map<String, Integer> sameDestination = new LinkedHashMap<>();
+        for (ConnectionInfo c : ev.Connections) {
+            if (!"TCP".equals(c.Protocol) || "Listen".equals(c.State) || !IpAddresses.isExternal(c.RemoteAddress)) continue;
+            String who = String.format("PID %d (%s)", c.Pid, text(c.ProcessName));
+            String target = (c.RemoteAddress.contains(":") ? "[" + c.RemoteAddress + "]" : c.RemoteAddress) + ":" + c.RemotePort;
+            sameDestination.merge(who + " => " + target, 1, Integer::sum);
+
+            if (isWebPort(c.RemotePort)) continue;
+            ProcessInfo p = processes.get(c.Pid);
+            boolean trusted = p != null && "Valid".equals(p.SignatureStatus);
+            if (p != null && p.Pid > 4 && !p.HasWindow && !trusted) {
+                out.add(f("High", "Processo sem janela conectado a um IP externo em porta incomum",
+                        who + " => " + target + ", assinatura: " + signature(p), "T1571", "Command and Control"));
+            } else {
+                out.add(f("Medium", "Conexão externa em porta incomum", who + " => " + target, "T1571", "Command and Control"));
+            }
+        }
+        for (Map.Entry<String, Integer> e : sameDestination.entrySet()) {
+            if (e.getValue() < SAME_DESTINATION_LIMIT) continue;
+            // Navegadores abrem várias conexões web para o mesmo servidor
+            boolean web = e.getKey().endsWith(":443") || e.getKey().endsWith(":80");
+            out.add(f(web ? "Low" : "Medium", "Várias conexões simultâneas para o mesmo destino",
+                    e.getKey() + " (" + e.getValue() + " conexões)", "T1071", "Command and Control"));
         }
     }
 
-    static String resolveHost(String ip) {
-        if (!NetOptions.isAllowNetwork()) return "";
-        try { return InetAddress.getByName(ip).getHostName(); }
-        catch (Exception e) { return ""; }
+    private static void persistence(EvidencePackage ev, List<Finding> out) {
+        for (RunKeyEntry r : ev.Registry.RunKeys) {
+            String detail = String.format("%s\\%s: %s = %s", r.Hive, r.KeyPath, text(r.Name), text(r.Value));
+            if (inUserFolder(r.Value))
+                out.add(f("Medium", "Chave Run aponta para pasta de usuário", detail, "T1547.001", "Persistence"));
+            else if (isScript(r.Value))
+                out.add(f("Low", "Chave Run executa script", detail, "T1547.001", "Persistence"));
+        }
+
+        for (StartupItem s : ev.StartupItems) {
+            String detail = s.Scope + " => " + s.Path;
+            out.add(s.IsLink
+                    ? f("Low", "Atalho na pasta de inicialização", detail, "T1547.001", "Persistence")
+                    : f("Medium", "Arquivo na pasta de inicialização", detail, "T1547.001", "Persistence"));
+        }
+
+        for (ScheduledTaskEntry t : ev.ScheduledTasks) {
+            String command = text(t.ExecPath) + " " + text(t.Arguments);
+            String detail = t.TaskPath + " => " + command.trim() + (t.Enabled ? "" : " (desativada)");
+            if (inUserFolder(command))
+                out.add(f(t.Enabled ? "Medium" : "Low", "Tarefa agendada usa pasta de usuário", detail, "T1053.005", "Persistence"));
+            else if (isScript(command))
+                out.add(f("Low", "Tarefa agendada executa script", detail, "T1053.005", "Persistence"));
+        }
+
+        for (WmiSubscription w : ev.WmiSubscriptions) {
+            // Os demais tipos só gravam logs ou enviam e-mail
+            if (!"CommandLineEventConsumer".equals(w.ConsumerType) && !"ActiveScriptEventConsumer".equals(w.ConsumerType)) continue;
+            String payload = text(w.CommandLine).isBlank() ? text(w.ScriptText) : w.CommandLine;
+            out.add(f("High", "Assinatura WMI executa comando ou script",
+                    String.format("%s (%s), filtro %s: %s", w.ConsumerName, w.ConsumerType, w.FilterName, shorten(payload)),
+                    "T1546.003", "Persistence"));
+        }
+
+        for (IfeoEntry e : ev.IfeoEntries)
+            if (!text(e.Debugger).isBlank())
+                out.add(f("High", "IFEO troca o programa executado", e.ExeName + " => " + e.Debugger, "T1546.012", "Persistence"));
+
+        if (ev.AppInit.LoadAppInitDlls && !text(ev.AppInit.AppInitDlls).isBlank())
+            out.add(f(inUserFolder(ev.AppInit.AppInitDlls) ? "High" : "Medium", "AppInit_DLLs habilitado",
+                    "DLLs: " + ev.AppInit.AppInitDlls, "T1546.010", "Persistence"));
+
+        for (ServiceEntry s : ev.Registry.Services)
+            if (s.StartType == 2 && inUserFolder(s.ImagePath))
+                out.add(f("High", "Serviço automático em pasta de usuário", s.Name + " => " + s.ImagePath, "T1543.003", "Persistence"));
     }
 
-    private static Finding f(String sev, String sum, String det, String attackId, String tactic) {
+    private static void processes(EvidencePackage ev, List<Finding> out) {
+        Map<String, List<ProcessInfo>> byFile = new LinkedHashMap<>();
+        for (ProcessInfo p : ev.Processes) {
+            if (p.IsHiddenCandidate)
+                out.add(f("High", "Processo ausente da lista do sistema",
+                        String.format("PID %d (%s) caminho: %s", p.Pid, p.Name, text(p.Path)), "T1014", "Defense Evasion"));
+
+            String cmd = text(p.CommandLine);
+            if (POWERSHELL.matcher(cmd).find()) {
+                boolean evasive = POWERSHELL_EVASION.matcher(cmd).find();
+                out.add(f(evasive ? "Medium" : "Low",
+                        evasive ? "PowerShell codificado, oculto ou baixando conteúdo" : "PowerShell em execução",
+                        String.format("PID %d (%s): %s", p.Pid, p.Name, shorten(cmd)), "T1059.001", "Execution"));
+            }
+            if (p.Path != null) byFile.computeIfAbsent(p.Path, k -> new ArrayList<>()).add(p);
+        }
+
+        // Um achado por arquivo, e não por processo
+        for (Map.Entry<String, List<ProcessInfo>> e : byFile.entrySet()) {
+            ProcessInfo p = e.getValue().get(0);
+            StringJoiner pids = new StringJoiner(", ");
+            for (ProcessInfo x : e.getValue()) pids.add(String.valueOf(x.Pid));
+            String detail = String.format("%s (PID %s) SHA-256: %s", e.getKey(), pids, text(p.Sha256).isEmpty() ? "-" : p.Sha256);
+            if ("NotSigned".equals(p.SignatureStatus))
+                out.add(f("Low", "Binário não assinado", detail, "", ""));
+            else if ("Invalid".equals(p.SignatureStatus))
+                out.add(f("Medium", "Binário com assinatura inválida", detail, "T1036.001", "Defense Evasion"));
+        }
+    }
+
+    static String signature(ProcessInfo p) {
+        switch (text(p.SignatureStatus)) {
+            case "Valid": return "válida";
+            case "NotSigned": return "não assinado";
+            case "Invalid": return "inválida";
+            default: return "não verificada";
+        }
+    }
+
+    private static boolean isWebPort(int port) { return port == 80 || port == 443; }
+    private static boolean inUserFolder(String s) { return USER_FOLDER.matcher(text(s).replace('/', '\\')).find(); }
+    private static boolean isScript(String s) { return SCRIPT.matcher(text(s)).find(); }
+    private static String shorten(String s) { return s.length() <= 600 ? s : s.substring(0, 600) + "... (cortado)"; }
+    private static String text(String s) { return s == null ? "" : s; }
+
+    private static Finding f(String severity, String summary, String detail, String attackId, String tactic) {
         Finding g = new Finding();
-        g.severity = sev;
-        g.summary = sum;
-        g.detail = det;
+        g.severity = severity;
+        g.summary = summary;
+        g.detail = detail;
         g.attackId = attackId;
         g.attackTactic = tactic;
         return g;
     }
-
-    private static String nullToEmpty(String s) { return s == null ? "" : s; }
 }

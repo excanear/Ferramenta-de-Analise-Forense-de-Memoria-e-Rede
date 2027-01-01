@@ -1,13 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
-using ForensicCollector.Models;
 using ForensicCollector.Collectors;
 using ForensicCollector.Security;
 
@@ -127,25 +127,23 @@ public partial class MainWindow : Window
 
     private async void CollectButton_Click(object sender, RoutedEventArgs e)
     {
-        // Capture UI values BEFORE Task.Run
-        string outputPath = OutputPathTextBox.Text;
+        // Os valores da tela são lidos antes do Task.Run
+        string outputPath = OutputPathTextBox.Text.Trim();
         string password = ShowPasswordCheckBox.IsChecked == true ? PasswordTextBox.Text : PasswordBox.Password;
-        bool exportJson = ExportJsonCheckBox.IsChecked == true;
-        bool noEncrypt = NoEncryptCheckBox.IsChecked == true;
-        bool useHmac = UseHmacCheckBox.IsChecked == true;
         bool sign = SignPackageCheckBox.IsChecked == true;
-        string? pfxPath = PfxPathTextBox.Text;
-        string? pfxPassword = PfxPasswordBox.Password;
-        
-        // Capture evidence selection
-        bool collectProcesses = CollectProcessesCheckBox.IsChecked == true;
-        bool collectConnections = CollectConnectionsCheckBox.IsChecked == true;
-        bool collectRegistry = CollectRegistryCheckBox.IsChecked == true;
-        bool collectTasks = CollectTasksCheckBox.IsChecked == true;
-        bool collectWmi = CollectWmiCheckBox.IsChecked == true;
-        bool collectStartup = CollectStartupCheckBox.IsChecked == true;
-        bool collectIfeo = CollectIfeoCheckBox.IsChecked == true;
-        bool collectAppInit = CollectAppInitCheckBox.IsChecked == true;
+        string pfxPath = PfxPathTextBox.Text.Trim();
+        var protection = NoEncryptCheckBox.IsChecked != true ? PackageFormat.Protection.Encrypted
+            : UseHmacCheckBox.IsChecked == true ? PackageFormat.Protection.Hmac
+            : PackageFormat.Protection.None;
+        var selection = new EvidenceSelection(
+            Processes: CollectProcessesCheckBox.IsChecked == true,
+            Connections: CollectConnectionsCheckBox.IsChecked == true,
+            Registry: CollectRegistryCheckBox.IsChecked == true,
+            Tasks: CollectTasksCheckBox.IsChecked == true,
+            Wmi: CollectWmiCheckBox.IsChecked == true,
+            Startup: CollectStartupCheckBox.IsChecked == true,
+            Ifeo: CollectIfeoCheckBox.IsChecked == true,
+            AppInit: CollectAppInitCheckBox.IsChecked == true);
 
         // Validation
         if (string.IsNullOrWhiteSpace(outputPath))
@@ -154,7 +152,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(password))
+        if (protection != PackageFormat.Protection.None && string.IsNullOrWhiteSpace(password))
         {
             MessageBox.Show("Por favor, especifique uma senha.", "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -174,24 +172,18 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Run(() => PerformCollection(
-                outputPath,
-                password,
-                exportJson,
-                noEncrypt,
-                useHmac,
-                sign,
-                pfxPath,
-                pfxPassword,
-                collectProcesses,
-                collectConnections,
-                collectRegistry,
-                collectTasks,
-                collectWmi,
-                collectStartup,
-                collectIfeo,
-                collectAppInit
-            ));
+            var job = new CollectionJob
+            {
+                OutputPath = outputPath,
+                Password = password,
+                Protection = protection,
+                ExportJson = ExportJsonCheckBox.IsChecked == true,
+                PfxPath = sign ? pfxPath : null,
+                PfxPassword = PfxPasswordBox.Password,
+                Selection = selection
+            };
+            LogMessage("🚀 Iniciando coleta de evidências");
+            await Task.Run(() => job.Run(LogMessage));
 
             SetStatus("✅ Coleta concluída com sucesso!", false);
             MessageBox.Show($"Evidências coletadas com sucesso!\n\nArquivo: {outputPath}", 
@@ -207,180 +199,6 @@ public partial class MainWindow : Window
         {
             CollectButton.IsEnabled = true;
         }
-    }
-
-    private void PerformCollection(string outputPath, string password, bool exportJson, 
-        bool noEncrypt, bool useHmac, bool sign, string? pfxPath, string? pfxPassword,
-        bool collectProcesses, bool collectConnections, bool collectRegistry,
-        bool collectTasks, bool collectWmi, bool collectStartup, bool collectIfeo, bool collectAppInit)
-    {
-        LogMessage("═══════════════════════════════════════════");
-        LogMessage("🚀 INICIANDO COLETA DE EVIDÊNCIAS FORENSES");
-        LogMessage("═══════════════════════════════════════════");
-        LogMessage("");
-
-        LogMessage("📋 Coletando informações do sistema...");
-        LogMessage($"   • Hostname: {Environment.MachineName}");
-        LogMessage($"   • Usuário: {Environment.UserName}");
-        LogMessage($"   • OS: {Environment.OSVersion.VersionString}");
-        LogMessage("");
-
-        var evidence = new EvidencePackage
-        {
-            TimestampUtc = DateTime.UtcNow,
-            SystemInfo = new SystemInfo
-            {
-                Hostname = Environment.MachineName,
-                Username = Environment.UserName,
-                OsVersion = Environment.OSVersion.VersionString
-            }
-        };
-
-        if (collectProcesses)
-        {
-            LogMessage("🔍 Coletando processos em execução...");
-            evidence.Processes = ProcessCollector.CollectProcesses();
-            LogMessage($"   ✅ {evidence.Processes.Count} processos coletados");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de processos (desabilitado)");
-        }
-
-        if (collectConnections)
-        {
-            LogMessage("🌐 Coletando conexões de rede...");
-            evidence.Connections = NetworkCollector.CollectConnections();
-            LogMessage($"   ✅ {evidence.Connections.Count} conexões coletadas");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de conexões (desabilitado)");
-        }
-
-        if (collectRegistry)
-        {
-            LogMessage("📝 Coletando entradas de registro...");
-            evidence.Registry = RegistryCollector.CollectPersistence();
-            int regCount = evidence.Registry.RunKeys.Count + evidence.Registry.Services.Count;
-            LogMessage($"   ✅ {regCount} entradas coletadas");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de registro (desabilitado)");
-        }
-
-        if (collectTasks)
-        {
-            LogMessage("⏰ Coletando tarefas agendadas...");
-            evidence.ScheduledTasks = ScheduledTaskCollector.Collect();
-            LogMessage($"   ✅ {evidence.ScheduledTasks.Count} tarefas coletadas");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de tarefas (desabilitado)");
-        }
-
-        if (collectWmi)
-        {
-            LogMessage("📡 Coletando assinaturas WMI...");
-            evidence.WmiSubscriptions = WmiPersistenceCollector.Collect();
-            LogMessage($"   ✅ {evidence.WmiSubscriptions.Count} assinaturas coletadas");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de WMI (desabilitado)");
-        }
-
-        if (collectStartup)
-        {
-            LogMessage("🚀 Coletando itens de startup...");
-            evidence.StartupItems = StartupCollector.Collect();
-            LogMessage($"   ✅ {evidence.StartupItems.Count} itens coletados");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de startup (desabilitado)");
-        }
-
-        if (collectIfeo)
-        {
-            LogMessage("🔧 Coletando entradas IFEO...");
-            evidence.IfeoEntries = IfeoCollector.Collect();
-            LogMessage($"   ✅ {evidence.IfeoEntries.Count} entradas coletadas");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de IFEO (desabilitado)");
-        }
-
-        if (collectAppInit)
-        {
-            LogMessage("📚 Coletando AppInit DLLs...");
-            evidence.AppInit = AppInitCollector.Collect();
-            LogMessage($"   ✅ AppInit configurado: {evidence.AppInit.LoadAppInitDlls}");
-        }
-        else
-        {
-            LogMessage("⏭️ Pulando coleta de AppInit (desabilitado)");
-        }
-
-        LogMessage("");
-        LogMessage("💾 Serializando dados para JSON...");
-        var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
-        string json = JsonSerializer.Serialize(evidence, jsonOptions);
-        LogMessage($"   ✅ JSON gerado ({json.Length:N0} bytes)");
-
-        if (exportJson)
-        {
-            var jsonPath = Path.ChangeExtension(outputPath, ".json");
-            Directory.CreateDirectory(Path.GetDirectoryName(jsonPath)!);
-            File.WriteAllText(jsonPath, json, Encoding.UTF8);
-            LogMessage($"   💾 JSON exportado: {jsonPath}");
-        }
-
-        LogMessage("");
-        byte[] data = Encoding.UTF8.GetBytes(json);
-        byte[] packageBytes;
-
-        if (noEncrypt)
-        {
-            LogMessage("🔓 Gerando pacote SEM criptografia (HMAC apenas)...");
-            packageBytes = PackageFormat.WrapUnencrypted(data, password, useHmac);
-        }
-        else
-        {
-            LogMessage("🔐 Criptografando dados (AES-GCM + PBKDF2)...");
-            packageBytes = PackageFormat.EncryptAndWrap(data, password);
-        }
-        LogMessage($"   ✅ Pacote gerado ({packageBytes.Length:N0} bytes)");
-
-        if (sign && !string.IsNullOrEmpty(pfxPath) && File.Exists(pfxPath))
-        {
-            try
-            {
-                LogMessage("✍️ Assinando pacote com certificado digital...");
-                packageBytes = PackageFormat.AppendSignature(packageBytes, pfxPath, pfxPassword);
-                LogMessage("   ✅ Assinatura CMS anexada");
-            }
-            catch (Exception ex)
-            {
-                LogMessage($"   ⚠️ Falha ao assinar: {ex.Message}");
-            }
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-        File.WriteAllBytes(outputPath, packageBytes);
-
-        LogMessage("");
-        LogMessage("═══════════════════════════════════════════");
-        LogMessage($"✅ COLETA CONCLUÍDA COM SUCESSO!");
-        LogMessage("═══════════════════════════════════════════");
-        LogMessage($"📦 Pacote: {outputPath}");
-        LogMessage($"📊 Tamanho: {packageBytes.Length / 1024.0:N2} KB");
-        LogMessage($"🔐 Criptografia: {(noEncrypt ? "Desabilitada (HMAC)" : "AES-GCM")}");
-        LogMessage($"✍️ Assinatura: {(sign ? "Sim" : "Não")}");
-        LogMessage("");
     }
 
     private async void AnalyzeButton_Click(object sender, RoutedEventArgs e)
@@ -399,12 +217,6 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(inputPackage) || !File.Exists(inputPackage))
         {
             MessageBox.Show("Por favor, especifique um arquivo de pacote válido.", "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            MessageBox.Show("Por favor, especifique a senha do pacote.", "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -458,65 +270,38 @@ public partial class MainWindow : Window
         LogMessage("═══════════════════════════════════════════");
         LogMessage("");
 
-        // Find Java
-        string? javaPath = FindJavaExecutable();
-        if (javaPath == null)
-        {
-            throw new Exception("Java não encontrado. Por favor, instale Java 17 ou superior.");
-        }
-
-        LogMessage($"☕ Java encontrado: {javaPath}");
-
-        // Find analyzer JAR
-        string analyzerJar = Path.Combine(
-            AppDomain.CurrentDomain.BaseDirectory,
-            "..", "..", "..", "..", "analyzer-java", "target", "analyzer.jar");
-        
-        analyzerJar = Path.GetFullPath(analyzerJar);
-
-        if (!File.Exists(analyzerJar))
-        {
-            throw new Exception($"Analisador não encontrado em: {analyzerJar}");
-        }
-
+        string javaPath = FindJavaExecutable()
+            ?? throw new Exception("Java não encontrado. Instale o Java 17 ou superior.");
+        string analyzerJar = FindAnalyzerJar()
+            ?? throw new Exception("analyzer.jar não encontrado. Deixe-o na mesma pasta do ForensicCollector.exe ou compile a pasta analyzer-java.");
+        LogMessage($"☕ Java: {javaPath}");
         LogMessage($"📦 Analisador: {analyzerJar}");
-        LogMessage("");
 
-        // Build command
-        var args = new StringBuilder();
-        args.Append($"-jar \"{analyzerJar}\" \"{packagePath}\" \"{password}\" \"{pdfPath}\"");
-
-        if (!string.IsNullOrWhiteSpace(iocJsonPath))
+        var startInfo = new ProcessStartInfo
         {
-            args.Append($" --ioc-json \"{iocJsonPath}\"");
-        }
-
-        if (!string.IsNullOrWhiteSpace(iocCsvPath))
-        {
-            args.Append($" --ioc-csv \"{iocCsvPath}\"");
-        }
-
-        if (offlineMode)
-        {
-            args.Append(" --no-network");
-            LogMessage("🔌 Modo offline ativado");
-        }
-
-        LogMessage($"🚀 Executando: java {args}");
-        LogMessage("");
-
-        var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = javaPath,
-                Arguments = args.ToString(),
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            }
+            FileName = javaPath,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true
         };
+        // A senha vai por variável de ambiente para não aparecer na lista de processos nem no log
+        startInfo.Environment[Program.PasswordVariable] = password;
+        var args = new List<string>
+        {
+            "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",         // Java 19+
+            "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8", // Java 17
+            "-jar", analyzerJar, packagePath, "-", pdfPath
+        };
+        if (!string.IsNullOrWhiteSpace(iocJsonPath)) args.AddRange(new[] { "--ioc-json", iocJsonPath });
+        if (!string.IsNullOrWhiteSpace(iocCsvPath)) args.AddRange(new[] { "--ioc-csv", iocCsvPath });
+        if (offlineMode) args.Add("--no-network");
+        foreach (var arg in args) startInfo.ArgumentList.Add(arg);
+
+        using var process = new Process { StartInfo = startInfo };
+        string lastError = string.Empty;
 
         process.OutputDataReceived += (s, e) => 
         {
@@ -527,7 +312,10 @@ public partial class MainWindow : Window
         process.ErrorDataReceived += (s, e) => 
         {
             if (!string.IsNullOrWhiteSpace(e.Data))
+            {
+                lastError = e.Data;
                 LogMessage($"   ⚠️ {e.Data}");
+            }
         };
 
         process.Start();
@@ -537,7 +325,7 @@ public partial class MainWindow : Window
 
         if (process.ExitCode != 0)
         {
-            throw new Exception($"Análise falhou com código de saída: {process.ExitCode}");
+            throw new Exception(lastError.Length > 0 ? lastError : $"A análise falhou (código {process.ExitCode}).");
         }
 
         LogMessage("");
@@ -552,44 +340,31 @@ public partial class MainWindow : Window
         LogMessage("");
     }
 
-    private string? FindJavaExecutable()
+    private static string? FindJavaExecutable()
     {
-        // Check JAVA_HOME
-        string? javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
-        if (!string.IsNullOrEmpty(javaHome))
+        var folders = new List<string>();
+        if (Environment.GetEnvironmentVariable("JAVA_HOME") is { Length: > 0 } javaHome)
+            folders.Add(Path.Combine(javaHome, "bin"));
+        folders.AddRange((Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        foreach (var vendor in new[] { "Eclipse Adoptium", "Java", "Microsoft" })
         {
-            string javaExe = Path.Combine(javaHome, "bin", "java.exe");
-            if (File.Exists(javaExe))
-                return javaExe;
+            string root = Path.Combine(programFiles, vendor);
+            if (Directory.Exists(root))
+                folders.AddRange(Directory.GetDirectories(root, "*jdk*").OrderByDescending(d => d).Select(d => Path.Combine(d, "bin")));
         }
+        return folders.Select(f => Path.Combine(f.Trim('"'), "java.exe")).FirstOrDefault(File.Exists);
+    }
 
-        // Check common installation paths (JDK 11)
-        string[] commonPaths = new[]
-        {
-            @"C:\java\jdk11\bin\java.exe",
-            @"C:\Program Files\Java\jdk-11\bin\java.exe",
-            @"C:\Program Files\Eclipse Adoptium\jdk-11\bin\java.exe",
-            @"C:\Program Files\Microsoft\jdk-11\bin\java.exe"
-        };
-
-        foreach (string path in commonPaths)
-        {
-            if (File.Exists(path))
-                return path;
-        }
-
-        // Check PATH
-        string? pathVar = Environment.GetEnvironmentVariable("PATH");
-        if (!string.IsNullOrEmpty(pathVar))
-        {
-            foreach (string path in pathVar.Split(';'))
-            {
-                string javaExe = Path.Combine(path, "java.exe");
-                if (File.Exists(javaExe))
-                    return javaExe;
-            }
-        }
-
+    private static string? FindAnalyzerJar()
+    {
+        // Na release, o JAR fica ao lado do executável; no código-fonte, em analyzer-java/target
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            foreach (var relative in new[] { "analyzer.jar", @"analyzer-java\target\analyzer.jar" })
+                if (File.Exists(Path.Combine(dir.FullName, relative)))
+                    return Path.Combine(dir.FullName, relative);
         return null;
     }
 }

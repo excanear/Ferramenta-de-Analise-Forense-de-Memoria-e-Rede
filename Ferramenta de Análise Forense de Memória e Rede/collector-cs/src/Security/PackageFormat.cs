@@ -1,130 +1,82 @@
-using System.Security.Cryptography;
-using System.Text;
+using System.Buffers.Binary;
 using System.IO;
+using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace ForensicCollector.Security;
 
+/// <summary>
+/// Pacote .fpkg, versão 2 (inteiros em little-endian):
+///   cabeçalho de 38 bytes: "FPKG" | versão (1) | proteção (1) | salt (16) | nonce (12) | tamanho do conteúdo (4)
+///   conteúdo: JSON cifrado + tag GCM, ou JSON + HMAC, ou só o JSON
+///   opcional: tamanho (4) | assinatura CMS destacada, feita sobre tudo o que vem antes
+/// O cabeçalho também é autenticado pelo GCM e pelo HMAC.
+/// </summary>
 public static class PackageFormat
 {
-    // Simple binary format: [magic 4 bytes 'FPKG'][version 1 byte][salt 16][nonce 12][cipherLen 4][cipher]
-    private const string Magic = "FPKG";
-    private const byte Version = 1;
+    public const byte Version = 2;
+    public const int HeaderSize = 38;
+    public const int Iterations = 100_000;
 
-    public static byte[] EncryptAndWrap(byte[] plaintext, string password)
-    {
-        byte[] salt = RandomNumberGenerator.GetBytes(16);
-        byte[] key = DeriveKey(password, salt, 32);
-        byte[] nonce = RandomNumberGenerator.GetBytes(12);
-        byte[] cipher = AesGcmEncrypt(plaintext, key, nonce);
-        using var ms = new MemoryStream();
-        using var bw = new BinaryWriter(ms);
-        bw.Write(Encoding.ASCII.GetBytes(Magic));
-        bw.Write(Version);
-        bw.Write(salt);
-        bw.Write(nonce);
-        bw.Write(BitConverter.GetBytes(cipher.Length));
-        bw.Write(cipher);
-        return ms.ToArray();
-    }
+    public enum Protection : byte { None = 0, Encrypted = 1, Hmac = 2 }
 
-    public static byte[] WrapUnencrypted(byte[] plaintext, string? password = null, bool useHmac = false)
+    public static byte[] Pack(byte[] json, string password, Protection protection)
     {
-        // No encryption: salt/nonce zeroed, cipher is plaintext
-        byte[] salt = new byte[16];
-        byte[] nonce = new byte[12];
-        byte[] payload = plaintext;
-        if (useHmac)
+        if (protection != Protection.None && string.IsNullOrEmpty(password))
+            throw new ArgumentException("Informe uma senha para proteger o pacote.");
+
+        int trailer = protection switch { Protection.Encrypted => 16, Protection.Hmac => 32, _ => 0 };
+        var package = new byte[HeaderSize + json.Length + trailer];
+        var header = package.AsSpan(0, HeaderSize);
+        var body = package.AsSpan(HeaderSize, json.Length);
+        var tag = package.AsSpan(HeaderSize + json.Length);
+
+        Encoding.ASCII.GetBytes("FPKG", header);
+        header[4] = Version;
+        header[5] = (byte)protection;
+        if (protection != Protection.None) RandomNumberGenerator.Fill(header.Slice(6, 28)); // Salt e nonce
+        BinaryPrimitives.WriteInt32LittleEndian(header[34..], json.Length + trailer);
+
+        if (protection == Protection.Encrypted)
         {
-            byte[] tag = ComputeHmacSha256(plaintext, password);
-            payload = plaintext.Concat(tag).ToArray();
+            using var aes = new AesGcm(DeriveKey(password, header.Slice(6, 16)), 16);
+            aes.Encrypt(header.Slice(22, 12), json, body, tag, header);
         }
-        using var ms = new MemoryStream();
-        using var bw = new BinaryWriter(ms);
-        bw.Write(Encoding.ASCII.GetBytes(Magic));
-        bw.Write(Version);
-        bw.Write(salt);
-        bw.Write(nonce);
-        bw.Write(BitConverter.GetBytes(payload.Length));
-        bw.Write(payload);
-        return ms.ToArray();
-    }
-
-    public static (byte[] salt, byte[] nonce, byte[] cipher) Unwrap(byte[] package)
-    {
-        using var ms = new MemoryStream(package);
-        using var br = new BinaryReader(ms);
-        var magic = br.ReadBytes(4);
-        if (Encoding.ASCII.GetString(magic) != Magic)
-            throw new InvalidDataException("Pacote inválido: magic incorreto");
-        byte version = br.ReadByte();
-        if (version != Version)
-            throw new InvalidDataException($"Versão de pacote não suportada: {version}");
-        var salt = br.ReadBytes(16);
-        var nonce = br.ReadBytes(12);
-        int len = br.ReadInt32();
-        var cipher = br.ReadBytes(len);
-        return (salt, nonce, cipher);
-    }
-
-    public static byte[] Decrypt(byte[] salt, byte[] nonce, byte[] cipher, string password)
-    {
-        byte[] key = DeriveKey(password, salt, 32);
-        return AesGcmDecrypt(cipher, key, nonce);
-    }
-
-    private static byte[] DeriveKey(string password, byte[] salt, int keySize)
-    {
-        using var pbkdf2 = new Rfc2898DeriveBytes(password, salt, 100_000, HashAlgorithmName.SHA256);
-        return pbkdf2.GetBytes(keySize);
-    }
-
-    private static byte[] AesGcmEncrypt(byte[] plaintext, byte[] key, byte[] nonce)
-    {
-        byte[] ciphertext = new byte[plaintext.Length];
-        byte[] tag = new byte[16];
-        using var aes = new AesGcm(key, 16);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag);
-        // Append tag to ciphertext
-        return ciphertext.Concat(tag).ToArray();
-    }
-
-    private static byte[] AesGcmDecrypt(byte[] cipherWithTag, byte[] key, byte[] nonce)
-    {
-        int cipherLen = cipherWithTag.Length - 16;
-        byte[] ciphertext = cipherWithTag.AsSpan(0, cipherLen).ToArray();
-        byte[] tag = cipherWithTag.AsSpan(cipherLen, 16).ToArray();
-        byte[] plaintext = new byte[cipherLen];
-        using var aes = new AesGcm(key, 16);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext);
-        return plaintext;
-    }
-
-    private static byte[] ComputeHmacSha256(byte[] data, string? password)
-    {
-        byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes(password ?? string.Empty));
-        using var hmac = new HMACSHA256(key);
-        return hmac.ComputeHash(data);
-    }
-
-    public static byte[] AppendSignature(byte[] package, string pfxPath, string? pfxPass)
-    {
-        // Sign the entire package as CMS attached signature
-        var cert = new X509Certificate2(File.ReadAllBytes(pfxPath), pfxPass, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.MachineKeySet);
-        var content = new ContentInfo(package);
-        var cms = new SignedCms(content, true);
-        var signer = new CmsSigner(cert)
+        else
         {
-            IncludeOption = X509IncludeOption.EndCertOnly
-        };
-        cms.ComputeSignature(signer);
-        byte[] sig = cms.Encode();
-        using var ms = new MemoryStream();
-        using var bw = new BinaryWriter(ms);
-        bw.Write(package);
-        bw.Write(BitConverter.GetBytes(sig.Length));
-        bw.Write(sig);
-        return ms.ToArray();
+            json.CopyTo(body);
+            if (protection == Protection.Hmac)
+                HMACSHA256.HashData(DeriveKey(password, header.Slice(6, 16)), package.AsSpan(0, HeaderSize + json.Length), tag);
+        }
+        return package;
     }
+
+    public static X509Certificate2 LoadCertificate(string pfxPath, string? password)
+    {
+        // EphemeralKeySet: a chave privada não é gravada no computador analisado
+        var certificate = new X509Certificate2(File.ReadAllBytes(pfxPath), password, X509KeyStorageFlags.EphemeralKeySet);
+        if (!certificate.HasPrivateKey)
+            throw new CryptographicException("O PFX não contém a chave privada.");
+        return certificate;
+    }
+
+    public static byte[] Sign(byte[] package, X509Certificate2 certificate)
+    {
+        var cms = new SignedCms(new ContentInfo(package), detached: true);
+        var signer = new CmsSigner(certificate) { IncludeOption = X509IncludeOption.EndCertOnly };
+        signer.SignedAttributes.Add(new Pkcs9SigningTime());
+        cms.ComputeSignature(signer);
+        byte[] signature = cms.Encode();
+
+        var result = new byte[package.Length + 4 + signature.Length];
+        package.CopyTo(result, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(package.Length), signature.Length);
+        signature.CopyTo(result, package.Length + 4);
+        return result;
+    }
+
+    private static byte[] DeriveKey(string password, ReadOnlySpan<byte> salt) =>
+        Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
 }
