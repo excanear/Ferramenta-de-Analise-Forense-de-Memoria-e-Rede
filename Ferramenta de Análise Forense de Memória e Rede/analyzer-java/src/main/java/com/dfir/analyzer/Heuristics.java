@@ -1,6 +1,7 @@
 package com.dfir.analyzer;
 
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class Heuristics {
@@ -10,6 +11,15 @@ public class Heuristics {
         public String detail;
         public String attackId; // Técnica do MITRE ATT&CK; vazio quando não há uma que se aplique
         public String attackTactic;
+        // Ligam o achado às evidências na saída --json; não entram na exportação de IOCs
+        public transient String file;
+        public transient Integer pid;
+
+        Finding about(String file, Integer pid) {
+            this.file = file;
+            this.pid = pid;
+            return this;
+        }
     }
 
     // Lugares em que um programa pode se instalar sem ser administrador
@@ -21,6 +31,8 @@ public class Heuristics {
     private static final Pattern POWERSHELL_EVASION = Pattern.compile(
             "\\s[-/](e|ec|en|enc\\w*)\\s+[a-z0-9+/=]{16,}|\\s[-/]w(in\\w*)?\\s+(hidden|1)\\b|downloadstring|downloadfile|frombase64string|\\biex\\b|invoke-expression",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern FILE = Pattern.compile(
+            "\"([a-z]:\\\\[^\"]+)\"|([a-z]:\\\\[^\"*?<>|]*?\\.(?:exe|dll|com|scr|bat|cmd|jse?|vb[se]|wsf|hta|ps1|lnk))(?![\\w.])", Pattern.CASE_INSENSITIVE);
     private static final int SAME_DESTINATION_LIMIT = 5;
 
     public static List<Finding> analyze(EvidencePackage ev) {
@@ -47,9 +59,9 @@ public class Heuristics {
             boolean trusted = p != null && "Valid".equals(p.SignatureStatus);
             if (p != null && p.Pid > 4 && !p.HasWindow && !trusted) {
                 out.add(f("High", "Processo sem janela conectado a um IP externo em porta incomum",
-                        who + " => " + target + ", assinatura: " + signature(p), "T1571", "Command and Control"));
+                        who + " => " + target + ", assinatura: " + signature(p), "T1571", "Command and Control").about(p.Path, c.Pid));
             } else {
-                out.add(f("Medium", "Conexão externa em porta incomum", who + " => " + target, "T1571", "Command and Control"));
+                out.add(f("Medium", "Conexão externa em porta incomum", who + " => " + target, "T1571", "Command and Control").about(p == null ? null : p.Path, c.Pid));
             }
         }
         for (Map.Entry<String, Integer> e : sameDestination.entrySet()) {
@@ -65,25 +77,25 @@ public class Heuristics {
         for (RunKeyEntry r : ev.Registry.RunKeys) {
             String detail = String.format("%s\\%s: %s = %s", r.Hive, r.KeyPath, text(r.Name), text(r.Value));
             if (inUserFolder(r.Value))
-                out.add(f("Medium", "Chave Run aponta para pasta de usuário", detail, "T1547.001", "Persistence"));
+                out.add(f("Medium", "Chave Run aponta para pasta de usuário", detail, "T1547.001", "Persistence").about(file(r.Value), null));
             else if (isScript(r.Value))
-                out.add(f("Low", "Chave Run executa script", detail, "T1547.001", "Persistence"));
+                out.add(f("Low", "Chave Run executa script", detail, "T1547.001", "Persistence").about(file(r.Value), null));
         }
 
         for (StartupItem s : ev.StartupItems) {
             String detail = s.Scope + " => " + s.Path;
-            out.add(s.IsLink
+            out.add((s.IsLink
                     ? f("Low", "Atalho na pasta de inicialização", detail, "T1547.001", "Persistence")
-                    : f("Medium", "Arquivo na pasta de inicialização", detail, "T1547.001", "Persistence"));
+                    : f("Medium", "Arquivo na pasta de inicialização", detail, "T1547.001", "Persistence")).about(s.Path, null));
         }
 
         for (ScheduledTaskEntry t : ev.ScheduledTasks) {
             String command = text(t.ExecPath) + " " + text(t.Arguments);
             String detail = t.TaskPath + " => " + command.trim() + (t.Enabled ? "" : " (desativada)");
             if (inUserFolder(command))
-                out.add(f(t.Enabled ? "Medium" : "Low", "Tarefa agendada usa pasta de usuário", detail, "T1053.005", "Persistence"));
+                out.add(f(t.Enabled ? "Medium" : "Low", "Tarefa agendada usa pasta de usuário", detail, "T1053.005", "Persistence").about(file(command), null));
             else if (isScript(command))
-                out.add(f("Low", "Tarefa agendada executa script", detail, "T1053.005", "Persistence"));
+                out.add(f("Low", "Tarefa agendada executa script", detail, "T1053.005", "Persistence").about(file(command), null));
         }
 
         for (WmiSubscription w : ev.WmiSubscriptions) {
@@ -92,20 +104,20 @@ public class Heuristics {
             String payload = text(w.CommandLine).isBlank() ? text(w.ScriptText) : w.CommandLine;
             out.add(f("High", "Assinatura WMI executa comando ou script",
                     String.format("%s (%s), filtro %s: %s", w.ConsumerName, w.ConsumerType, w.FilterName, shorten(payload)),
-                    "T1546.003", "Persistence"));
+                    "T1546.003", "Persistence").about(file(payload), null));
         }
 
         for (IfeoEntry e : ev.IfeoEntries)
             if (!text(e.Debugger).isBlank())
-                out.add(f("High", "IFEO troca o programa executado", e.ExeName + " => " + e.Debugger, "T1546.012", "Persistence"));
+                out.add(f("High", "IFEO troca o programa executado", e.ExeName + " => " + e.Debugger, "T1546.012", "Persistence").about(file(e.Debugger), null));
 
         if (ev.AppInit.LoadAppInitDlls && !text(ev.AppInit.AppInitDlls).isBlank())
             out.add(f(inUserFolder(ev.AppInit.AppInitDlls) ? "High" : "Medium", "AppInit_DLLs habilitado",
-                    "DLLs: " + ev.AppInit.AppInitDlls, "T1546.010", "Persistence"));
+                    "DLLs: " + ev.AppInit.AppInitDlls, "T1546.010", "Persistence").about(file(ev.AppInit.AppInitDlls), null));
 
         for (ServiceEntry s : ev.Registry.Services)
             if (s.StartType == 2 && inUserFolder(s.ImagePath))
-                out.add(f("High", "Serviço automático em pasta de usuário", s.Name + " => " + s.ImagePath, "T1543.003", "Persistence"));
+                out.add(f("High", "Serviço automático em pasta de usuário", s.Name + " => " + s.ImagePath, "T1543.003", "Persistence").about(file(s.ImagePath), null));
     }
 
     private static void processes(EvidencePackage ev, List<Finding> out) {
@@ -113,14 +125,14 @@ public class Heuristics {
         for (ProcessInfo p : ev.Processes) {
             if (p.IsHiddenCandidate)
                 out.add(f("High", "Processo ausente da lista do sistema",
-                        String.format("PID %d (%s) caminho: %s", p.Pid, p.Name, text(p.Path)), "T1014", "Defense Evasion"));
+                        String.format("PID %d (%s) caminho: %s", p.Pid, p.Name, text(p.Path)), "T1014", "Defense Evasion").about(p.Path, p.Pid));
 
             String cmd = text(p.CommandLine);
             if (POWERSHELL.matcher(cmd).find()) {
                 boolean evasive = POWERSHELL_EVASION.matcher(cmd).find();
                 out.add(f(evasive ? "Medium" : "Low",
                         evasive ? "PowerShell codificado, oculto ou baixando conteúdo" : "PowerShell em execução",
-                        String.format("PID %d (%s): %s", p.Pid, p.Name, shorten(cmd)), "T1059.001", "Execution"));
+                        String.format("PID %d (%s): %s", p.Pid, p.Name, shorten(cmd)), "T1059.001", "Execution").about(p.Path, p.Pid));
             }
             if (p.Path != null) byFile.computeIfAbsent(p.Path, k -> new ArrayList<>()).add(p);
         }
@@ -132,9 +144,9 @@ public class Heuristics {
             for (ProcessInfo x : e.getValue()) pids.add(String.valueOf(x.Pid));
             String detail = String.format("%s (PID %s) SHA-256: %s", e.getKey(), pids, text(p.Sha256).isEmpty() ? "-" : p.Sha256);
             if ("NotSigned".equals(p.SignatureStatus))
-                out.add(f("Low", "Binário não assinado", detail, "", ""));
+                out.add(f("Low", "Binário não assinado", detail, "", "").about(p.Path, p.Pid));
             else if ("Invalid".equals(p.SignatureStatus))
-                out.add(f("Medium", "Binário com assinatura inválida", detail, "T1036.001", "Defense Evasion"));
+                out.add(f("Medium", "Binário com assinatura inválida", detail, "T1036.001", "Defense Evasion").about(p.Path, p.Pid));
         }
     }
 
@@ -145,6 +157,12 @@ public class Heuristics {
             case "Invalid": return "inválida";
             default: return "não verificada";
         }
+    }
+
+    /** O primeiro arquivo citado em um comando, ou null. */
+    static String file(String command) {
+        Matcher m = FILE.matcher(text(command).replace('/', '\\'));
+        return !m.find() ? null : m.group(1) != null ? m.group(1) : m.group(2);
     }
 
     private static boolean isWebPort(int port) { return port == 80 || port == 443; }
