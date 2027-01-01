@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using ForensicCollector.Collectors;
 using ForensicCollector.Security;
-using ForensicCollector.UI;
 using ForensicCollector.Util;
 
 namespace ForensicCollector;
@@ -16,7 +15,8 @@ public static class Program
 
     private const string Usage = """
         Uso: ForensicCollector <saida.fpkg> <senha> [opções]
-             ForensicCollector            (abre a interface gráfica)
+
+        Para usar com janelas, abra o DFIR Forensics Toolkit, que chama este programa.
 
         Use - no lugar da senha para lê-la da variável de ambiente FPKG_PASSWORD.
 
@@ -39,20 +39,22 @@ public static class Program
         """;
 
     [DllImport("kernel32.dll")]
-    private static extern bool FreeConsole();
+    private static extern uint GetConsoleProcessList(uint[] processes, uint count);
 
-    [STAThread]
     public static int Main(string[] args)
     {
+        try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { }
         if (args.Length == 0)
         {
-            FreeConsole(); // A interface gráfica não precisa da janela de console
-            var app = new App();
-            app.InitializeComponent();
-            return app.Run();
+            Console.Error.WriteLine(Usage);
+            // Aberto com dois cliques, o console é só deste programa e sumiria antes da leitura
+            if (!Console.IsInputRedirected && GetConsoleProcessList(new uint[1], 1) == 1)
+            {
+                Console.Error.Write("\nPressione uma tecla para fechar.");
+                Console.ReadKey(true);
+            }
+            return 1;
         }
-
-        try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { }
         if (args.Contains("--help") || args.Contains("-h"))
         {
             Console.WriteLine(Usage);

@@ -5,6 +5,7 @@ mod cases;
 mod collector;
 mod system;
 
+use analysis::OpenCase;
 use collector::Running;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -13,6 +14,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Running::default())
+        .manage(OpenCase::default())
         .invoke_handler(tauri::generate_handler![
             system::system_info,
             system::relaunch_elevated,
@@ -23,6 +25,10 @@ fn main() {
             collector::cancel_collection,
             analysis::choose_package,
             analysis::analyze_package,
+            analysis::close_case,
+            analysis::choose_report,
+            analysis::export_report,
+            analysis::show_report,
             cases::recent_cases,
             cases::forget_case,
         ])

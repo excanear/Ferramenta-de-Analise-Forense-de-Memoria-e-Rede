@@ -50,6 +50,9 @@ export function newForm(system: Pick<SystemInfo, 'host' | 'documents'>, now = ne
   };
 }
 
+/** Unidade ou compartilhamento de rede. */
+export const isFullPath = (path: string) => /^([a-z]:\\|\\\\[^\\]+\\[^\\]+\\)/i.test(path.trim());
+
 export type Errors = Partial<Record<keyof Form, string>>;
 
 /** Um validador por passo, na ordem da tela. */
@@ -68,7 +71,7 @@ export const validators: ((form: Form) => Errors)[] = [
     const errors: Errors = {};
     const output = f.output.trim();
     if (!f.name.trim()) errors.name = 'Dê um nome ao caso.';
-    if (!/^([a-z]:\\|\\\\[^\\]+\\[^\\]+\\)/i.test(output)) errors.output = 'Informe o caminho completo, começando pela unidade. Exemplo: E:\\Evidencias\\caso.fpkg';
+    if (!isFullPath(output)) errors.output = 'Informe o caminho completo, começando pela unidade. Exemplo: E:\\Evidencias\\caso.fpkg';
     else if (!/[^\\]\.fpkg$/i.test(output)) errors.output = 'O nome do arquivo precisa terminar em .fpkg.';
     return errors;
   },

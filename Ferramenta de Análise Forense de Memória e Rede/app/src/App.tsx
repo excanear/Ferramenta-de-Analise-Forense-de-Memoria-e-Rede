@@ -1,7 +1,7 @@
 import { CopySimple, Minus, Moon, Sun, X } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import type { Analysis } from './analysis';
-import { appWindow, cancelCollection, startCollection, systemInfo, type SystemInfo } from './backend';
+import { appWindow, cancelCollection, closeCase, startCollection, systemInfo, type SystemInfo } from './backend';
 import { newForm, newRun, withStep, type Form, type Run } from './collection';
 import { Logo } from './parts';
 import { Case } from './screens/Case';
@@ -20,7 +20,7 @@ export function App() {
   const [form, setForm] = useState<Form>(); // Preenchido = tela de coleta
   const [run, setRun] = useState<Run>(); // Preenchido = coleta ao vivo ou terminada
 
-  const [analysis, setAnalysis] = useState<Analysis>(); // Preenchido = caso aberto
+  const [open, setOpen] = useState<{ path: string; analysis: Analysis }>(); // Preenchido = caso aberto
   const [opening, setOpening] = useState<string>(); // Pacote à espera da senha
 
   useEffect(() => { systemInfo().then(setSystem); }, []);
@@ -45,14 +45,17 @@ export function App() {
     setRun((r) => r && { ...r, ...end, finishedAt: new Date().toISOString() });
   }
 
-  const goHome = () => { setRun(undefined); setForm(undefined); setAnalysis(undefined); };
+  const goHome = () => {
+    if (open) closeCase(); // A evidência decifrada sai da memória
+    setRun(undefined); setForm(undefined); setOpen(undefined);
+  };
   const busy = run?.status === 'running' || run?.status === 'cancelling';
   const ThemeIcon = theme === 'dark' ? Sun : Moon;
   return (
     <div className="app">
       <header className="topbar" data-tauri-drag-region>
-        <button className="brand" onClick={goHome} disabled={busy || (!form && !run && !analysis)}><Logo />DFIR Forensics Toolkit</button>
-        {system && <p className="machine" data-tauri-drag-region>{analysis ? `Caso ${analysis.evidence.SystemInfo.Hostname ?? 'sem nome'}` : `${system.host}${system.elevated ? ', como administrador' : ''}`}</p>}
+        <button className="brand" onClick={goHome} disabled={busy || (!form && !run && !open)}><Logo />DFIR Forensics Toolkit</button>
+        {system && <p className="machine" data-tauri-drag-region>{open ? `Caso ${open.analysis.evidence.SystemInfo.Hostname ?? 'sem nome'}` : `${system.host}${system.elevated ? ', como administrador' : ''}`}</p>}
         <div className="window-buttons">
           <button onClick={toggleTheme} aria-label={theme === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'}><ThemeIcon size={18} /></button>
           <button onClick={appWindow.minimize} aria-label="Minimizar"><Minus size={16} /></button>
@@ -60,15 +63,15 @@ export function App() {
           <button className="close" onClick={appWindow.close} aria-label="Fechar"><X size={16} /></button>
         </div>
       </header>
-      {system && (analysis
-        ? <Case data={analysis} onHome={goHome} />
+      {system && (open
+        ? <Case data={open.analysis} path={open.path} onHome={goHome} />
         : run
         ? <Live run={run} onHome={goHome} onAdjust={() => setRun(undefined)} onAnalyze={setOpening}
             onCancel={() => { setRun({ ...run, status: 'cancelling' }); cancelCollection(); }} />
         : form
           ? <Collect form={form} elevated={system.elevated} onChange={setForm} onStart={() => start(form)} onLeave={goHome} />
           : <Home system={system} onOpen={setOpening} onCollect={() => setForm(newForm(system))} />)}
-      {opening && <OpenPackage path={opening} onClose={() => setOpening(undefined)} onOpen={(result) => { goHome(); setOpening(undefined); setAnalysis(result); }} />}
+      {opening && <OpenPackage path={opening} onClose={() => setOpening(undefined)} onOpen={(analysis) => { goHome(); setOpening(undefined); setOpen({ path: opening, analysis }); }} />}
     </div>
   );
 }

@@ -1,13 +1,10 @@
 package com.dfir.analyzer;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import java.io.File;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.util.*;
 
@@ -16,10 +13,12 @@ public class EvidenceAnalyzer {
     private static final String USAGE = String.join(System.lineSeparator(),
             "Uso: java -jar analyzer.jar <pacote.fpkg> <senha> <relatorio.pdf> [opções]",
             "     java -jar analyzer.jar --json <pacote.fpkg> <senha> [--no-network]",
+            "     java -jar analyzer.jar --export [--pdf <saida>] [--ioc-json <saida>] [--ioc-csv <saida>]",
             "",
             "Use - no lugar da senha para lê-la da variável de ambiente " + PASSWORD_VARIABLE + ".",
             "",
             "Com --json, a análise completa sai na saída padrão e nada é gravado em disco.",
+            "Com --export, os arquivos saem dessa análise, lida da entrada padrão: não pede a senha de novo.",
             "",
             "Opções:",
             "  --no-network        Não consulta DNS reverso, país e ASN",
@@ -39,6 +38,8 @@ public class EvidenceAnalyzer {
         }
         if (args.length > 0 && args[0].equals("--json"))
             return AnalysisJson.run(Arrays.copyOfRange(args, 1, args.length), System.out);
+        if (args.length > 0 && args[0].equals("--export"))
+            return Export.run(Arrays.copyOfRange(args, 1, args.length), System.in, System.out);
         boolean network = true;
         File iocJson = null, iocCsv = null;
         String password;
@@ -115,41 +116,14 @@ public class EvidenceAnalyzer {
         Map<String, Geo.Info> geo = geo(ev, network);
 
         System.out.println("Gerando o relatório...");
-        createParent(pdf);
-        PdfReportGenerator.generate(pdf, ev, findings, pkg, geo);
-        if (iocJson != null) {
-            createParent(iocJson);
-            Files.writeString(iocJson.toPath(), new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(findings));
-            System.out.println("IOCs JSON: " + iocJson.getAbsolutePath());
-        }
-        if (iocCsv != null) {
-            createParent(iocCsv);
-            Files.writeString(iocCsv.toPath(), toCsv(findings));
-            System.out.println("IOCs CSV: " + iocCsv.getAbsolutePath());
-        }
+        Export.write(Export.render(pdf, iocJson, iocCsv, ev, findings, pkg, geo, new Date()));
+        if (iocJson != null) System.out.println("IOCs JSON: " + iocJson.getAbsolutePath());
+        if (iocCsv != null) System.out.println("IOCs CSV: " + iocCsv.getAbsolutePath());
         System.out.println(findings.size() + " achados. Relatório: " + pdf.getAbsolutePath());
     }
 
-    static String toCsv(List<Heuristics.Finding> findings) {
-        StringBuilder csv = new StringBuilder("\uFEFFseverity,summary,detail,attackId,attackTactic\r\n"); // BOM: acentos no Excel
-        for (Heuristics.Finding f : findings)
-            csv.append(String.join(",", cell(f.severity), cell(f.summary), cell(f.detail), cell(f.attackId), cell(f.attackTactic))).append("\r\n");
-        return csv.toString();
-    }
-
-    private static String cell(String s) {
-        if (s == null) return "";
-        // Uma evidência que comece com estes sinais viraria fórmula na planilha
-        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
-        return "\"" + s.replace("\"", "\"\"") + "\"";
-    }
-
-    private static File value(String[] args, int i) {
+    static File value(String[] args, int i) {
         if (i + 1 >= args.length) throw new IllegalArgumentException("Falta o valor de " + args[i] + ".");
         return new File(args[i + 1]);
-    }
-
-    private static void createParent(File file) throws IOException {
-        Files.createDirectories(file.getAbsoluteFile().getParentFile().toPath());
     }
 }

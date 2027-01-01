@@ -164,7 +164,7 @@ export function matcher(query: string) {
   };
 }
 
-export function caseCustody(a: Analysis): Stage[] {
+export function caseCustody(a: Analysis, exportedAt?: string): Stage[] {
   const { protection, signature, fingerprint } = a.package;
   const broken = signature === 'INVALID';
   return [
@@ -175,6 +175,6 @@ export function caseCustody(a: Analysis): Stage[] {
       : broken ? { name: 'Assinatura inválida', note: 'Não confie neste pacote', state: 'broken' }
         : { name: 'Sem assinatura', note: 'Opcional', state: 'absent' },
     { name: 'Analisado', note: formatUtc(a.analyzedAt), state: 'done', afterBreak: broken },
-    { name: 'Laudo', note: 'Ainda não exportado', state: 'pending', afterBreak: broken },
+    { name: 'Laudo', note: exportedAt ? formatUtc(exportedAt) : 'Ainda não exportado', state: exportedAt ? 'done' : 'pending', afterBreak: broken },
   ];
 }

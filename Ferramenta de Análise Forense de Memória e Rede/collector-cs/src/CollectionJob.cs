@@ -11,7 +11,7 @@ namespace ForensicCollector;
 /// <summary>O pacote gravado e o que ficou de fora dele.</summary>
 public record CollectionResult(string Path, long Size, string Protection, string? Signer, string? Fingerprint, IReadOnlyList<string> Limitations);
 
-/// <summary>Uma coleta completa, pedida pela linha de comando ou pela interface gráfica.</summary>
+/// <summary>Uma coleta completa.</summary>
 public class CollectionJob
 {
     public required string OutputPath { get; init; }
