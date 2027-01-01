@@ -2,6 +2,10 @@
 bin/
 obj/
 target/
+node_modules/
+dist/
+**/app/src-tauri/binaries/
+**/app/src-tauri/gen/
 dependency-reduced-pom.xml
 .vs/
 .idea/
