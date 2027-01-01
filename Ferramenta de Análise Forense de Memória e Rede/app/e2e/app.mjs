@@ -133,7 +133,7 @@ try {
     $q = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Perito E2E', $r, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $c = $q.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
     [IO.File]::WriteAllBytes('${join(work, 'perito.pfx')}', $c.Export('Pfx', 'p w"1'))
-    (Get-FileHash -InputStream ([IO.MemoryStream]::new($c.RawData))).Hash`);
+    [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($c.RawData)).Replace('-', '')`);
   await button('Ajustar e tentar de novo').click();
   await button('Desmarcar todas').click();
   await page.getByText('Itens de inicialização').click();
@@ -143,7 +143,8 @@ try {
   await button(/Destino/).click();
   await button('Iniciar coleta').click();
   await title('Pacote gravado').waitFor({ timeout: 60_000 });
-  check('assinado com o certificado escolhido', fingerprint.length === 64 && await page.getByText(fingerprint).isVisible() && await page.getByText('CN=Perito E2E').isVisible());
+  check('assinado com o certificado escolhido', fingerprint.length === 64 && await page.getByText(fingerprint).isVisible() && await page.getByText('CN=Perito E2E').isVisible(),
+    `esperado ${fingerprint || '(vazio)'}, na tela ${await page.locator('.result code').allTextContents()}`);
   check('só o item marcado foi coletado', await page.locator('.progress [data-state=done]').count() === 1 && await page.locator('.progress [data-state=skipped]').count() === 7);
   await inspect('assinado');
   rmSync(join(work, 'perito.pfx'));
@@ -163,6 +164,7 @@ try {
   await button('Voltar ao início').click();
 
   console.log('== Casos recentes');
+  await page.getByText(names[0], { exact: true }).first().waitFor();
   check('só o caso gravado entrou na lista', await page.getByText(names[0], { exact: true }).count() === 1 && await page.getByText(names[1]).count() === 0);
   rmSync(join(work, 'completo.fpkg'));
   await page.reload();
