@@ -2,74 +2,137 @@ package com.dfir.analyzer;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-
-import java.io.*;
+import com.google.gson.JsonParseException;
+import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.util.*;
 
 public class EvidenceAnalyzer {
-    public static void main(String[] args) throws Exception {
-        if (args.length < 3) {
-                System.out.println("Uso: java -jar analyzer.jar <pacote.fpkg> <senha> <relatorio.pdf> [--ioc-json <path>] [--ioc-csv <path>] [--no-network]");
-            return;
-        }
-        File pkg = new File(args[0]);
-        String password = args[1];
-        File outPdf = new File(args[2]);
+    private static final String PASSWORD_VARIABLE = "FPKG_PASSWORD";
+    private static final String USAGE = String.join(System.lineSeparator(),
+            "Uso: java -jar analyzer.jar <pacote.fpkg> <senha> <relatorio.pdf> [opções]",
+            "",
+            "Use - no lugar da senha para lê-la da variável de ambiente " + PASSWORD_VARIABLE + ".",
+            "",
+            "Opções:",
+            "  --no-network        Não consulta DNS reverso, país e ASN",
+            "  --ioc-json <saida>  Exporta os achados em JSON",
+            "  --ioc-csv <saida>   Exporta os achados em CSV",
+            "",
+            "Código de saída: 0 = relatório gerado, 1 = uso incorreto, 2 = falha.");
 
-        if (hasFlag(args, "--no-network")) {
-            NetOptions.setAllowNetwork(false);
-            System.out.println("Modo offline ativado: consultas de rede desabilitadas (DNS/WHOIS)");
-        }
-
-        System.out.println("Lendo e descriptografando pacote...");
-        PackageReader.Result res = PackageReader.readAndDecrypt(pkg, password);
-        String json = new String(res.data, StandardCharsets.UTF_8);
-        Gson gson = new GsonBuilder().create();
-        EvidencePackage ev = gson.fromJson(json, EvidencePackage.class);
-
-        System.out.println("Rodando heurísticas DFIR...");
-        List<Heuristics.Finding> findings = Heuristics.analyze(ev);
-
-        System.out.println("Gerando relatório PDF...");
-        PdfReportGenerator.generate(outPdf, ev, findings, res.signaturePresent, res.signatureValid);
-            String iocJson = getArg(args, "--ioc-json");
-            String iocCsv = getArg(args, "--ioc-csv");
-        
-            if (iocJson != null) {
-                exportFindingsJson(findings, new File(iocJson));
-                System.out.println("IOCs JSON: " + iocJson);
-            }
-            if (iocCsv != null) {
-                exportFindingsCsv(findings, new File(iocCsv));
-                System.out.println("IOCs CSV: " + iocCsv);
-            }
-        System.out.println("Relatório gerado em: " + outPdf.getAbsolutePath());
+    public static void main(String[] args) {
+        System.exit(run(args));
     }
 
-        private static void exportFindingsJson(java.util.List<Heuristics.Finding> findings, File f) throws Exception {
-            com.google.gson.Gson g = new com.google.gson.GsonBuilder().setPrettyPrinting().create();
-            try (java.io.FileWriter w = new java.io.FileWriter(f)) { w.write(g.toJson(findings)); }
+    static int run(String[] args) {
+        if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
+            System.out.println(USAGE);
+            return 0;
         }
-
-        private static void exportFindingsCsv(java.util.List<Heuristics.Finding> findings, File f) throws Exception {
-            try (java.io.PrintWriter pw = new java.io.PrintWriter(f)) {
-                pw.println("severity,summary,detail,attackId,attackTactic");
-                for (Heuristics.Finding x : findings) {
-                    pw.printf("%s,%s,%s,%s,%s%n", esc(x.severity), esc(x.summary), esc(x.detail), esc(x.attackId), esc(x.attackTactic));
+        boolean network = true;
+        File iocJson = null, iocCsv = null;
+        try {
+            if (args.length < 3 || args[2].startsWith("--")) throw new IllegalArgumentException("Informe o pacote, a senha e o PDF.");
+            for (int i = 3; i < args.length; i++) {
+                switch (args[i]) {
+                    case "--no-network": network = false; break;
+                    case "--ioc-json": iocJson = value(args, i++); break;
+                    case "--ioc-csv": iocCsv = value(args, i++); break;
+                    default: throw new IllegalArgumentException("Opção desconhecida: " + args[i]);
                 }
             }
+            if (args[1].equals("-") && System.getenv(PASSWORD_VARIABLE) == null)
+                throw new IllegalArgumentException("A variável de ambiente " + PASSWORD_VARIABLE + " não está definida.");
+        } catch (IllegalArgumentException e) {
+            System.err.println("Erro: " + e.getMessage() + System.lineSeparator() + System.lineSeparator() + USAGE);
+            return 1;
         }
 
-        private static String esc(String s) { if (s == null) return ""; return s.replace("\"", "'").replace(",", " "); }
+        try {
+            String password = args[1].equals("-") ? System.getenv(PASSWORD_VARIABLE) : args[1];
+            analyze(new File(args[0]), password, new File(args[2]), network, iocJson, iocCsv);
+            return 0;
+        } catch (PackageReader.PackageException e) {
+            System.err.println("Erro: " + e.getMessage());
+        } catch (NoSuchFileException e) {
+            System.err.println("Erro: arquivo não encontrado: " + e.getFile());
+        } catch (AccessDeniedException e) {
+            System.err.println("Erro: acesso negado: " + e.getFile());
+        } catch (JsonParseException e) {
+            System.err.println("Erro: o conteúdo do pacote não é um JSON de evidências válido.");
+        } catch (Exception e) {
+            System.err.println("Erro: " + (e.getMessage() != null ? e.getMessage() : e));
+        }
+        return 2;
+    }
 
-        private static String getArg(String[] args, String key) {
-            for (int i=0;i<args.length-1;i++) { if (args[i].equals(key)) return args[i+1]; }
-            return null;
+    private static void analyze(File input, String password, File pdf, boolean network, File iocJson, File iocCsv) throws Exception {
+        System.out.println("Lendo o pacote...");
+        PackageReader.Result pkg = PackageReader.read(input, password);
+        EvidencePackage ev = new Gson().fromJson(new String(pkg.data, StandardCharsets.UTF_8), EvidencePackage.class);
+        if (ev == null || ev.SystemInfo == null)
+            throw new JsonParseException("sem SystemInfo");
+        ev.normalize();
+        if (pkg.signature == PackageReader.Signature.INVALID)
+            System.err.println("ATENÇÃO: a assinatura digital do pacote é inválida.");
+        if (pkg.protection == PackageReader.Protection.NONE && pkg.signature != PackageReader.Signature.VALID)
+            System.err.println("ATENÇÃO: o pacote não tem proteção de integridade; uma alteração não seria percebida.");
+
+        System.out.println("Aplicando heurísticas...");
+        List<Heuristics.Finding> findings = Heuristics.analyze(ev);
+
+        Map<String, Geo.Info> geo = Map.of();
+        if (network) {
+            System.out.println("Consultando DNS reverso, país e ASN dos IPs externos...");
+            Set<String> ips = new LinkedHashSet<>();
+            for (ConnectionInfo c : ev.Connections) ips.add(c.RemoteAddress);
+            geo = Geo.lookup(ips, ev.Limitations);
+        } else {
+            System.out.println("Modo offline: nenhuma consulta de rede.");
+            ev.Limitations.add("Análise offline: DNS reverso, país e ASN não consultados.");
         }
 
-        private static boolean hasFlag(String[] args, String key) {
-            for (String a : args) { if (a.equals(key)) return true; }
-            return false;
+        System.out.println("Gerando o relatório...");
+        createParent(pdf);
+        PdfReportGenerator.generate(pdf, ev, findings, pkg, geo);
+        if (iocJson != null) {
+            createParent(iocJson);
+            Files.writeString(iocJson.toPath(), new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(findings));
+            System.out.println("IOCs JSON: " + iocJson.getAbsolutePath());
         }
+        if (iocCsv != null) {
+            createParent(iocCsv);
+            Files.writeString(iocCsv.toPath(), toCsv(findings));
+            System.out.println("IOCs CSV: " + iocCsv.getAbsolutePath());
+        }
+        System.out.println(findings.size() + " achados. Relatório: " + pdf.getAbsolutePath());
+    }
+
+    static String toCsv(List<Heuristics.Finding> findings) {
+        StringBuilder csv = new StringBuilder("\uFEFFseverity,summary,detail,attackId,attackTactic\r\n"); // BOM: acentos no Excel
+        for (Heuristics.Finding f : findings)
+            csv.append(String.join(",", cell(f.severity), cell(f.summary), cell(f.detail), cell(f.attackId), cell(f.attackTactic))).append("\r\n");
+        return csv.toString();
+    }
+
+    private static String cell(String s) {
+        if (s == null) return "";
+        // Uma evidência que comece com estes sinais viraria fórmula na planilha
+        if (!s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
+        return "\"" + s.replace("\"", "\"\"") + "\"";
+    }
+
+    private static File value(String[] args, int i) {
+        if (i + 1 >= args.length) throw new IllegalArgumentException("Falta o valor de " + args[i] + ".");
+        return new File(args[i + 1]);
+    }
+
+    private static void createParent(File file) throws IOException {
+        Files.createDirectories(file.getAbsoluteFile().getParentFile().toPath());
+    }
 }

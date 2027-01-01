@@ -1,81 +1,88 @@
 package com.dfir.analyzer;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.util.*;
+import java.util.concurrent.*;
 
+/**
+ * DNS reverso, país, ASN e organização dos IPs externos. Envia esses IPs ao
+ * servidor DNS configurado e ao whois.cymru.com; --no-network desliga tudo.
+ */
 public class Geo {
-    private static final java.util.concurrent.ConcurrentHashMap<String,String> COUNTRY_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.concurrent.ConcurrentHashMap<String,String> ASN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-    public static String country(String ip) {
-        if (ip == null || ip.isBlank()) return "";
-        if (!NetOptions.isAllowNetwork()) return "";
-        String cached = COUNTRY_CACHE.get(ip);
-        if (cached != null) return cached;
-        if (isPrivate(ip)) return "Private";
-        try {
-            String referral = whoisQuery("whois.iana.org", ip);
-            String server = parseLine(referral, "refer:");
-            if (server == null || server.isBlank()) server = "whois.arin.net"; // fallback
-            String data = whoisQuery(server.trim(), ip);
-            String c = parseLine(data, "country:");
-            String out = c == null ? "" : c.trim();
-            if (!out.isEmpty()) COUNTRY_CACHE.put(ip, out);
-            return out;
-        } catch (Exception e) { return ""; }
+    static final class Info {
+        String host = "", country = "", asn = "", org = "";
     }
 
-    public static String asn(String ip) {
-        if (ip == null || ip.isBlank()) return "";
-        if (!NetOptions.isAllowNetwork()) return "";
-        String cached = ASN_CACHE.get(ip);
-        if (cached != null) return cached;
-        if (isPrivate(ip)) return "";
+    private static final String SERVER = "whois.cymru.com";
+
+    static Map<String, Info> lookup(Collection<String> ips, List<String> warnings) {
+        Map<String, Info> result = new LinkedHashMap<>();
+        for (String ip : ips) if (IpAddresses.isExternal(ip)) result.put(ip, new Info());
+        if (result.isEmpty()) return result;
+
         try {
-            String server = "whois.iana.org";
-            String referral = whoisQuery(server, ip);
-            String ref = parseLine(referral, "refer:");
-            if (ref == null || ref.isBlank()) ref = "whois.arin.net";
-            String data = whoisQuery(ref.trim(), ip);
-            String org = parseLine(data, "origin:"); // RIPE style
-            if (org != null) { ASN_CACHE.put(ip, org.trim()); return org.trim(); }
-            String as = parseLine(data, "ASNumber:"); // ARIN style
-            String out = as == null ? "" : as.trim();
-            if (!out.isEmpty()) ASN_CACHE.put(ip, out);
-            return out;
-        } catch (Exception e) { return ""; }
+            parse(query(result.keySet()), result);
+        } catch (IOException e) {
+            warnings.add("País e ASN não consultados: sem resposta de " + SERVER + ".");
+        }
+        resolveHosts(result, warnings);
+        return result;
     }
 
-    private static String whoisQuery(String host, String query) throws Exception {
-        try (Socket s = new Socket(host, 43)) {
-            s.setSoTimeout(3000);
-            s.getOutputStream().write((query + "\r\n").getBytes(StandardCharsets.UTF_8));
-            s.getOutputStream().flush();
-            BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line).append('\n');
-            return sb.toString();
+    /** Uma única conexão para todos os IPs, como o serviço pede. */
+    private static List<String> query(Collection<String> ips) throws IOException {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(SERVER, 43), 5000);
+            socket.setSoTimeout(10000);
+            String request = "begin\nverbose\n" + String.join("\n", ips) + "\nend\n";
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            List<String> lines = new ArrayList<>();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            for (String line; (line = reader.readLine()) != null; ) lines.add(line);
+            return lines;
         }
     }
 
-    private static String parseLine(String text, String key) {
-        if (text == null) return null;
-        String[] lines = text.split("\n");
-        for (String l : lines) {
-            String ll = l.toLowerCase(Locale.ROOT);
-            if (ll.startsWith(key)) return l.substring(key.length()).trim();
+    /** Formato: AS | IP | prefixo | país | registro | data | organização */
+    static void parse(List<String> lines, Map<String, Info> result) {
+        for (String line : lines) {
+            String[] f = line.split("\\|");
+            if (f.length < 7) continue;
+            Info info = result.get(f[1].trim());
+            if (info == null) continue;
+            info.asn = f[0].trim().matches("\\d+") ? "AS" + f[0].trim() : "";
+            info.country = f[3].trim();
+            info.org = f[6].trim();
         }
-        return null;
     }
 
-    private static boolean isPrivate(String ip) {
-        try {
-            InetAddress addr = InetAddress.getByName(ip);
-            return addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isSiteLocalAddress();
-        } catch (Exception e) { return false; }
+    private static void resolveHosts(Map<String, Info> result, List<String> warnings) {
+        ExecutorService pool = Executors.newFixedThreadPool(16, task -> {
+            Thread thread = new Thread(task);
+            thread.setDaemon(true); // Um DNS lento não pode segurar o programa
+            return thread;
+        });
+        Map<String, Future<String>> names = new LinkedHashMap<>();
+        for (String ip : result.keySet())
+            names.put(ip, pool.submit(() -> IpAddresses.parse(ip).getCanonicalHostName()));
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        int pending = 0;
+        for (Map.Entry<String, Future<String>> e : names.entrySet()) {
+            try {
+                String name = e.getValue().get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                // Sem registro PTR, o Java devolve o próprio IP
+                if (IpAddresses.parse(name) == null) result.get(e.getKey()).host = name;
+            } catch (Exception ex) { pending++; }
+        }
+        pool.shutdownNow();
+        if (pending > 0) warnings.add("DNS reverso sem resposta para " + pending + " endereços.");
     }
 }
