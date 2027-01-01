@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows)](https://www.microsoft.com/windows)
 
-**Solução profissional completa para análise forense digital, resposta a incidentes e detecção de ameaças em ambientes Windows**
+**Coleta evidências de processos, rede e persistência em computadores Windows e gera um relatório em PDF**
 
 [Recursos](#-recursos-principais) • [Instalação](#-instalação-rápida) • [Uso](#-uso) • [Documentação](#-documentação) • [Contribuir](#-contribuindo)
 
@@ -18,7 +18,9 @@
 
 ## 📖 Sobre o Projeto
 
-**DFIR Forensics Toolkit** é uma solução completa de análise forense digital e resposta a incidentes (Digital Forensics & Incident Response) desenvolvida para profissionais de segurança cibernética. A ferramenta combina um **coletor avançado em C#** com interface gráfica moderna e um **analisador inteligente em Java**, proporcionando uma abordagem end-to-end para investigação de sistemas Windows comprometidos.
+O **DFIR Forensics Toolkit** tem duas partes: um **coletor em C#**, com interface gráfica e linha de comando, que grava as evidências de um computador Windows em um pacote protegido; e um **analisador em Java**, que lê o pacote, aplica heurísticas e gera o relatório.
+
+> **O que a ferramenta não faz:** ela não captura nem analisa o conteúdo da memória RAM. De "memória", ela registra os processos em execução no momento da coleta. Para um dump de RAM, use ferramentas como WinPmem e Volatility.
 
 ### 🎯 Casos de Uso
 
@@ -32,43 +34,22 @@
 
 ## ⚡ Recursos Principais
 
-### 🖥️ Coletor Forense (C# - WPF)
+### 🖥️ Coletor (C#)
 
-- **Interface Gráfica Moderna**: Aplicação WPF intuitiva com modo GUI e CLI
-- **Coleta Seletiva de Evidências**:
-  - 🔹 Processos em execução (com detecção de rootkits básica)
-  - 🔹 Conexões de rede ativas (TCP/UDP, IPv4/IPv6)
-  - 🔹 Chaves de registro de persistência (Run Keys, Services, etc.)
-  - 🔹 Tarefas agendadas (Scheduled Tasks)
-  - 🔹 Persistências WMI (Event Consumers)
-  - 🔹 Programas de inicialização (Startup)
-  - 🔹 IFEO (Image File Execution Options)
-  - 🔹 AppInit_DLLs
+- Processos: caminho, linha de comando, processo pai, SHA-256 e assinatura, inclusive a dos arquivos do Windows, que fica em catálogos
+- Busca por processos que existem no kernel mas não aparecem na lista do sistema
+- Conexões TCP e UDP, IPv4 e IPv6
+- Persistência: chaves Run (64 e 32 bits), serviços, tarefas agendadas, WMI, pastas de inicialização, IFEO e AppInit_DLLs
+- Pacote com criptografia AES-256-GCM, ou aberto com HMAC-SHA256, e assinatura digital CMS opcional
+- O que não pôde ser lido fica registrado no pacote e aparece no relatório
 
-- **Segurança de Dados**:
-  - 🔐 Criptografia AES-256-GCM com PBKDF2 (100.000 iterações)
-  - 🔏 HMAC-SHA256 para verificação de integridade
-  - ✍️ Assinatura digital CMS (Authenticode)
-  - 🗜️ Compactação automática de evidências
+### 📊 Analisador (Java)
 
-### 📊 Analisador Forense (Java)
-
-- **Heurísticas Avançadas de Detecção**:
-  - 🚨 Processos sem janela com conexões externas suspeitas
-  - 🚨 Persistências em diretórios não padrão (AppData, Temp, Users)
-  - 🚨 Serviços com inicialização automática suspeita
-  - 🚨 Detecção de processos potencialmente ocultos
-
-- **Relatórios Profissionais**:
-  - 📄 Relatório PDF detalhado com análise completa
-  - 🗺️ Mapeamento MITRE ATT&CK com táticas e técnicas
-  - 🌐 DNS reverso e geolocalização de IPs (País/ASN/Org)
-  - 📋 Exportação de IOCs em JSON e CSV
-
-- **Recursos Adicionais**:
-  - 🔍 Validação de assinaturas digitais (CMS)
-  - 🌐 Modo offline (`--no-network`) para ambientes isolados
-  - 📑 Exportação automática de indicadores de comprometimento
+- Relatório PDF com todas as evidências coletadas, os achados e o mapeamento MITRE ATT&CK
+- DNS reverso, país, ASN e organização dos IPs externos
+- Verificação da integridade e da assinatura do pacote
+- Exportação dos achados em JSON e CSV
+- Modo offline (`--no-network`)
 
 ---
 
@@ -83,7 +64,21 @@
 | **Java JDK** | 17+ | Compilar analisador |
 | **Maven** | 3.6+ | Build do Java |
 
+### Versão pronta
+
+Se houver uma versão em [Releases](https://github.com/excanear/Ferramenta-de-Analise-Forense-de-Memoria-e-Rede/releases), baixe o `.zip` e extraia. Ele já traz `ForensicCollector.exe` e `analyzer.jar` e só precisa do Java 17 ou superior para a análise; .NET e Maven não são necessários.
+
 ### Compilação
+
+Instale os pré-requisitos, baixe o código e entre na pasta do projeto:
+
+```powershell
+winget install Microsoft.DotNet.SDK.8 EclipseAdoptium.Temurin.17.JDK
+git clone https://github.com/excanear/Ferramenta-de-Analise-Forense-de-Memoria-e-Rede.git
+cd "Ferramenta-de-Analise-Forense-de-Memoria-e-Rede\Ferramenta de Análise Forense de Memória e Rede"
+```
+
+O Maven não está no winget: baixe em [maven.apache.org](https://maven.apache.org/download.cgi) e coloque a pasta `bin` dele no `PATH`. Os comandos abaixo partem da pasta do projeto.
 
 #### 1️⃣ Coletor (C#)
 ```powershell
@@ -95,7 +90,7 @@ dotnet build -c Release
 #### 2️⃣ Analisador (Java)
 ```powershell
 cd analyzer-java
-mvn clean package -DskipTests
+mvn clean package
 ```
 📦 JAR gerado: `analyzer-java\target\analyzer.jar`
 
@@ -103,120 +98,105 @@ mvn clean package -DskipTests
 ```powershell
 cd collector-cs
 dotnet publish -c Release -r win-x64 --self-contained true `
-  /p:PublishSingleFile=true `
-  /p:DebugType=none `
-  /p:IncludeNativeLibrariesForSelfExtract=true
+  -p:PublishSingleFile=true `
+  -p:DebugType=none `
+  -p:IncludeNativeLibrariesForSelfExtract=true
 ```
-📦 Executável único: `collector-cs\bin\Release\net8.0-windows\win-x64\publish\ForensicCollector.exe`
+📦 Executável único: `collector-cs\bin\Release\net8.0-windows\win-x64\publish\ForensicCollector.exe`. Ele roda em computadores sem o .NET instalado. Para analisar pela interface, deixe o `analyzer.jar` na mesma pasta.
 
 ---
 
 ## 💡 Uso
 
+**Execute como administrador** para uma coleta completa. Sem isso a ferramenta funciona, mas não lê o caminho, o hash e a assinatura dos processos do sistema, e o relatório avisa o que faltou.
+
 ### 🖱️ Modo Interface Gráfica (Recomendado)
 
-Execute o coletor sem argumentos para abrir a interface WPF:
+Execute o coletor sem argumentos:
 
 ```powershell
-.\ForensicCollector.exe
+.\collector-cs\bin\Release\net8.0-windows\ForensicCollector.exe
 ```
 
-**Interface WPF inclui:**
-- ✨ Seleção visual de evidências a coletar
-- ✨ Configuração de senha e caminho de saída
-- ✨ Opções de assinatura digital e criptografia
-- ✨ Console de log em tempo real
-- ✨ Integração com analisador Java
+Na primeira aba, escolha o arquivo de saída, a senha e as evidências, e clique no botão de coleta. Na segunda, escolha o pacote e gere o relatório. A terceira mostra o log.
 
 ### ⌨️ Modo Linha de Comando
 
 #### Coleta de Evidências
 ```powershell
-# Coleta completa com criptografia
-.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123" --json
+# Pacote criptografado
+.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123"
 
-# Coleta sem criptografia + HMAC (integridade)
-.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123" --json --no-encrypt --hmac
+# Pacote aberto, com HMAC para detectar alterações
+.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123" --no-encrypt --hmac
 
-# Coleta com assinatura digital
-.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123" --json `
+# Pacote criptografado e assinado
+.\ForensicCollector.exe C:\Evidencias\caso001.fpkg "SenhaForte@123" `
   --sign --pfx C:\Certs\forensic.pfx --pfx-pass "PfxPassword"
 ```
 
-**Opções Disponíveis:**
-- `--json`: Formato de saída JSON
-- `--no-encrypt`: Desabilitar criptografia AES-GCM
-- `--hmac`: Adicionar HMAC-SHA256 (modo sem criptografia)
-- `--sign`: Assinar pacote com certificado digital
-- `--pfx <arquivo>`: Caminho do certificado PFX
-- `--pfx-pass <senha>`: Senha do certificado
-- `--log <arquivo>`: Arquivo de log customizado
-- `--log-level <off|warn|info>`: Nível de log
+| Opção | Efeito |
+|---|---|
+| `--no-encrypt` | Não criptografa o pacote |
+| `--hmac` | Com `--no-encrypt`, protege a integridade com HMAC-SHA256 |
+| `--sign` | Assina o pacote; exige `--pfx` |
+| `--pfx <arquivo>` / `--pfx-pass <senha>` | Certificado PFX com a chave privada, e a senha dele |
+| `--json` | Grava também um `.json` **sem criptografia** ao lado do pacote |
+| `--log <arquivo>` / `--log-level <off\|warn\|info>` | Log de erros; o padrão é `%TEMP%\ForensicCollector-errors.log` |
 
 #### Análise e Geração de Relatório
 ```powershell
-# Análise padrão com consultas de rede
+# Com DNS reverso, país e ASN
 java -jar analyzer.jar C:\Evidencias\caso001.fpkg "SenhaForte@123" C:\Relatorios\relatorio.pdf
 
-# Análise offline + exportação de IOCs
+# Offline, exportando os achados
 java -jar analyzer.jar C:\Evidencias\caso001.fpkg "SenhaForte@123" C:\Relatorios\relatorio.pdf `
-  --no-network `
-  --ioc-json C:\IOCs\iocs.json `
-  --ioc-csv C:\IOCs\iocs.csv
+  --no-network --ioc-json C:\IOCs\iocs.json --ioc-csv C:\IOCs\iocs.csv
 ```
 
-**Opções do Analisador:**
-- `--no-network`: Modo offline (sem DNS reverso/WHOIS)
-- `--ioc-json <arquivo>`: Exportar IOCs em JSON
-- `--ioc-csv <arquivo>`: Exportar IOCs em CSV
+Sem `--no-network`, os IPs externos do pacote são enviados ao seu servidor DNS e ao `whois.cymru.com`. Em uma investigação sigilosa, use o modo offline.
+
+**Senha fora da linha de comando:** uma senha digitada no comando fica no histórico do terminal. Nos dois programas, use `-` no lugar dela e defina a variável de ambiente `FPKG_PASSWORD`.
+
+**Códigos de saída**, nos dois programas: `0` sucesso, `1` uso incorreto, `2` falha. Um pacote com assinatura inválida ainda gera o relatório, com o aviso em destaque.
 
 ---
 
 ## 📋 Heurísticas de Detecção
 
-| Heurística | Severidade | Descrição |
-|-----------|-----------|-----------|
-| **Processo sem janela + conexão externa** | 🔴 Alta | Processo oculto conectando para IP externo em porta não padrão |
-| **Conexões externas suspeitas** | 🟡 Média | Conexões para IPs/portas incomuns |
-| **Persistência em diretórios suspeitos** | 🟡 Média | Run Keys apontando para AppData/Temp/Users |
-| **Serviços com auto-start suspeito** | 🔴 Alta | Serviços com `StartType=Auto` em diretórios não confiáveis |
-| **Processos potencialmente ocultos** | 🔴 Alta | Discrepância entre NtQuerySystemInformation e API gerenciada |
+Um achado é um ponto a investigar, não a prova de um ataque: programas legítimos também se instalam em AppData, por exemplo.
+
+| Heurística | Severidade | MITRE ATT&CK |
+|---|---|---|
+| Processo ausente da lista do sistema | 🔴 Alta | T1014 |
+| Processo sem janela, sem assinatura válida, conectado a um IP externo fora das portas 80 e 443 | 🔴 Alta | T1571 |
+| Serviço automático em pasta de usuário ou temporária | 🔴 Alta | T1543.003 |
+| Assinatura WMI que executa comando ou script | 🔴 Alta | T1546.003 |
+| IFEO com Debugger | 🔴 Alta | T1546.012 |
+| AppInit_DLLs habilitado | 🔴 Alta em pasta de usuário, 🟡 Média nas demais | T1546.010 |
+| Outra conexão externa fora das portas 80 e 443 | 🟡 Média | T1571 |
+| Chave Run ou arquivo de inicialização em pasta de usuário | 🟡 Média | T1547.001 |
+| Tarefa agendada que usa pasta de usuário | 🟡 Média | T1053.005 |
+| PowerShell codificado, oculto ou baixando conteúdo | 🟡 Média | T1059.001 |
+| Binário com assinatura inválida | 🟡 Média | T1036.001 |
+| Cinco ou mais conexões para o mesmo destino | 🟡 Média, 🟢 Baixa nas portas 80 e 443 | T1071 |
+| Binário não assinado | 🟢 Baixa | - |
+| Atalho de inicialização; script em chave Run ou tarefa; PowerShell em execução | 🟢 Baixa | T1547.001, T1053.005, T1059.001 |
+
+A busca por processos ocultos encontra rootkits que filtram a lista de processos. Um rootkit de kernel pode enganar também essa busca.
 
 ---
 
 ## 🔒 Segurança e Integridade
 
-### Criptografia
-- **Algoritmo**: AES-256-GCM (Galois/Counter Mode)
-- **Derivação de Chave**: PBKDF2 com 100.000 iterações
-- **Salt**: Aleatório de 128 bits por pacote
-- **Nonce**: Aleatório de 96 bits (padrão GCM)
+- **Criptografia:** AES-256-GCM. Senha errada ou qualquer byte alterado faz a análise recusar o pacote.
+- **Chave:** PBKDF2-HMAC-SHA256 com 100.000 iterações, salt de 128 bits e nonce de 96 bits aleatórios por pacote.
+- **HMAC:** nos pacotes abertos, detecta alterações feitas por quem não tem a senha.
+- **Assinatura CMS:** mostra que o pacote não mudou desde que foi assinado. O relatório traz o titular e a impressão digital do certificado. A cadeia não é validada, então confirme a impressão digital com quem assinou.
+- **Sem HMAC, criptografia ou assinatura**, o relatório avisa que alterações não seriam percebidas.
+- **No computador analisado**, o coletor só lê. Ele grava o pacote, o log e, se pedido, o JSON. Rodar qualquer programa também deixa rastros no Windows; grave a saída em um disco externo.
 
-### Assinatura Digital
-- **Padrão**: CMS (Cryptographic Message Syntax) / PKCS#7
-- **Validação**: Verificação automática no relatório PDF
-- **Suporte**: Certificados X.509 (PFX/P12)
-
-### Garantias
-- ✅ **Não destrutivo**: Apenas leitura, sem alterações no sistema
-- ✅ **Chain of Custody**: Assinatura digital garante autenticidade
-- ✅ **Integridade**: HMAC-SHA256 detecta adulterações
-- ✅ **Confidencialidade**: AES-256 protege dados sensíveis
-
----
-
-## 🗺️ Mapeamento MITRE ATT&CK
-
-A ferramenta mapeia automaticamente achados para o framework MITRE ATT&CK:
-
-| Técnica | ID | Tática |
-|---------|-----|--------|
-| Registry Run Keys / Startup Folder | T1547.001 | Persistence |
-| Scheduled Task/Job | T1053.005 | Persistence, Execution |
-| Windows Management Instrumentation | T1047 | Execution |
-| Image File Execution Options Injection | T1546.012 | Persistence, Privilege Escalation |
-| AppInit DLLs | T1546.010 | Persistence, Privilege Escalation |
-| Hidden Window | T1564.003 | Defense Evasion |
+Pacotes do coletor 1.0 ainda podem ser analisados, mas os processos ocultos e as assinaturas de binários são ignorados, porque aquela versão os registrava errado.
 
 ---
 
@@ -224,7 +204,7 @@ A ferramenta mapeia automaticamente achados para o framework MITRE ATT&CK:
 
 ### Estrutura do Projeto
 ```
-DFIR-Toolkit/
+Ferramenta de Análise Forense de Memória e Rede/
 ├── collector-cs/              # Coletor C# (WPF)
 │   ├── src/
 │   │   ├── UI/               # Interface gráfica
@@ -241,28 +221,33 @@ DFIR-Toolkit/
 │   │   └── ...
 │   └── pom.xml
 └── scripts/                   # Scripts auxiliares
-    └── sign-exe.ps1          # Assinatura Authenticode
+    ├── sign-exe.ps1          # Assinatura Authenticode do executável
+    └── test-e2e.ps1          # Teste de ponta a ponta
 ```
 
-### Formato do Pacote Forense
+### Formato do Pacote Forense (versão 2)
 
+| Campo | Bytes | Conteúdo |
+|---|---|---|
+| Identificação | 4 | `FPKG` |
+| Versão | 1 | `2` |
+| Proteção | 1 | `0` nenhuma, `1` AES-256-GCM, `2` HMAC-SHA256 |
+| Salt | 16 | Para o PBKDF2 |
+| Nonce | 12 | Para o AES-GCM |
+| Tamanho | 4 | Tamanho do conteúdo, em little-endian |
+| Conteúdo | variável | JSON cifrado e tag GCM de 16 bytes, ou JSON e HMAC de 32 bytes, ou só o JSON |
+| Assinatura, opcional | 4 + variável | Tamanho e CMS destacada sobre tudo o que vem antes |
+
+O cabeçalho também é autenticado pelo GCM e pelo HMAC.
+
+### Testes
+
+```powershell
+# Depois de compilar; coleta neste computador em uma pasta temporária, apagada no fim
+powershell -ExecutionPolicy Bypass -File scripts\test-e2e.ps1
 ```
-┌─────────────────────────────────┐
-│ Header (8 bytes)                │  "FPKG\x01\x00" + flags
-├─────────────────────────────────┤
-│ Salt (16 bytes)                 │  PBKDF2 salt
-├─────────────────────────────────┤
-│ Nonce (12 bytes)                │  AES-GCM nonce
-├─────────────────────────────────┤
-│ Encrypted JSON Data             │  Evidências criptografadas
-├─────────────────────────────────┤
-│ GCM Auth Tag (16 bytes)         │  Tag de autenticação
-├─────────────────────────────────┤
-│ [Opcional] HMAC (32 bytes)      │  SHA-256 HMAC
-├─────────────────────────────────┤
-│ [Opcional] CMS Signature        │  Assinatura digital
-└─────────────────────────────────┘
-```
+
+Os testes do analisador rodam junto com `mvn clean package`. O GitHub Actions executa tudo a cada mudança.
 
 ---
 
@@ -287,22 +272,6 @@ Contribuições são bem-vindas! Para contribuir:
 ## 📄 Licença
 
 Este projeto está licenciado sob a **Licença MIT** - veja o arquivo [LICENSE](LICENSE) para detalhes.
-
-```
-MIT License
-
-Copyright (c) 2025 Escanearcpl
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-```
 
 ---
 
@@ -343,6 +312,6 @@ Esta ferramenta é destinada **exclusivamente para uso legítimo** em:
 
 ### ⭐ Se este projeto foi útil, considere dar uma estrela!
 
-**DFIR Forensics Toolkit** • v1.0.0 • © 2025 Escanearcpl
+**DFIR Forensics Toolkit** • v1.1.0 • © 2025 Escanearcpl
 
 </div>
