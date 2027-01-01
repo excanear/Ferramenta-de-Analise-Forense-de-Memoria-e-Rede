@@ -79,7 +79,14 @@ jobs:
         working-directory: Ferramenta de Análise Forense de Memória e Rede/app/src-tauri
         run: cargo test --release --locked
       - name: Aplicativo de verdade, com coletas reais
-        run: npm run test:app -- ../../target/release/dfir-forensics-toolkit.exe capturas
+        env:
+          DFIR_E2E_PORT: 9333
+        run: |
+          # O CI roda como administrador, e nesse caso o WebView2 só aceita a porta de teste por política do sistema
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy 'dfir-forensics-toolkit.exe' "--remote-debugging-port=$env:DFIR_E2E_PORT"
+          npm run test:app -- ../../target/release/dfir-forensics-toolkit.exe capturas
       - uses: actions/upload-artifact@v7
         if: always()
         with:

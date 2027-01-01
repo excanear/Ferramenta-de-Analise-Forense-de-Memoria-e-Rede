@@ -21,7 +21,8 @@ const powershell = (command) => new Promise((done) => {
   const ps = spawn('powershell.exe', ['-NoProfile', '-Command', command]);
   let out = ''; ps.stdout.on('data', (d) => { out += d; }); ps.once('close', () => done(out.trim()));
 });
-const port = await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
+// Como administrador, o WebView2 ignora a variável de ambiente; aí a porta vem de uma política do sistema (veja o ci.yml)
+const port = process.env.DFIR_E2E_PORT ?? await new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 const app = spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
 const exited = new Promise((done) => app.once('exit', done));
 let browser;
@@ -34,6 +35,7 @@ try {
   const problems = [];
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  await page.waitForURL(/tauri/);
   await page.reload();
   const button = (name) => page.getByRole('button', { name });
   const title = (name) => page.getByRole('heading', { name });
