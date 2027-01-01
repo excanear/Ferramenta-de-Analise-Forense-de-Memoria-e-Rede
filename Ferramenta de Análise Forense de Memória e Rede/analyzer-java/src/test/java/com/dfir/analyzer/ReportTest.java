@@ -32,7 +32,7 @@ public class ReportTest {
         File pdf = dir.resolve("r.pdf").toFile();
         PdfReportGenerator.generate(pdf, ev, Heuristics.analyze(ev),
                 new PackageReader.Result(new byte[0], 2, PackageReader.Protection.HMAC, PackageReader.Signature.INVALID, null, null), Map.of());
-        PdfReader reader = new PdfReader(pdf.getPath());
+        PdfReader reader = new PdfReader(java.nio.file.Files.readAllBytes(pdf.toPath()));
         StringBuilder sb = new StringBuilder();
         for (int i = 1; i <= reader.getNumberOfPages(); i++) sb.append(new PdfTextExtractor(reader).getTextFromPage(i));
         String text = sb.toString().replaceAll("\\s+", "");
