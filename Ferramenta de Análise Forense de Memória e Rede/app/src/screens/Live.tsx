@@ -1,4 +1,4 @@
-import { Check, CircleNotch, FolderOpen, House, Minus, SlidersHorizontal, Warning, X } from '@phosphor-icons/react';
+import { Check, CircleNotch, FileMagnifyingGlass, FolderOpen, House, Minus, SlidersHorizontal, Warning, X } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { revealCase } from '../backend';
 import { custody, formatSize, formatTime, items, type Run, type StepState } from '../collection';
@@ -6,7 +6,7 @@ import { CopyButton, CustodyLine } from '../parts';
 
 const stateText: Record<StepState['state'], string> = { waiting: 'Aguardando', running: 'Coletando', done: 'Coletado', failed: 'Falhou', skipped: 'Não coletado' };
 
-export function Live({ run, onCancel, onHome, onAdjust }: { run: Run; onCancel: () => void; onHome: () => void; onAdjust: () => void }) {
+export function Live({ run, onCancel, onHome, onAdjust, onAnalyze }: { run: Run; onCancel: () => void; onHome: () => void; onAdjust: () => void; onAnalyze: (path: string) => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [problem, setProblem] = useState('');
   const active = run.status === 'running' || run.status === 'cancelling';
@@ -51,7 +51,8 @@ export function Live({ run, onCancel, onHome, onAdjust }: { run: Run; onCancel: 
           </ul>}
           <div className="actions">
             {active && <button className="button" onClick={onCancel} disabled={run.status === 'cancelling'}><X size={18} />Cancelar coleta</button>}
-            {p && <button className="button primary" onClick={() => revealCase(p.path).catch((e) => setProblem(String(e)))}><FolderOpen size={20} />Mostrar na pasta</button>}
+            {p && <button className="button primary" onClick={() => onAnalyze(p.path)}><FileMagnifyingGlass size={20} />Analisar agora</button>}
+            {p && <button className="button" onClick={() => revealCase(p.path).catch((e) => setProblem(String(e)))}><FolderOpen size={20} />Mostrar na pasta</button>}
             {(run.status === 'cancelled' || run.status === 'failed') && <button className="button primary" onClick={onAdjust}><SlidersHorizontal size={20} />Ajustar e tentar de novo</button>}
             {!active && <button className="button" onClick={onHome}><House size={20} />Voltar ao início</button>}
           </div>

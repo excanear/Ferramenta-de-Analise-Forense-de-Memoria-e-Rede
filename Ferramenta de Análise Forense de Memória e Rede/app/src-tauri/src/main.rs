@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analysis;
 mod cases;
 mod collector;
 mod system;
@@ -20,6 +21,8 @@ fn main() {
             system::reveal_case,
             collector::start_collection,
             collector::cancel_collection,
+            analysis::choose_package,
+            analysis::analyze_package,
             cases::recent_cases,
             cases::forget_case,
         ])

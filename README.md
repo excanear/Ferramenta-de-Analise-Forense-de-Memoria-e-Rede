@@ -101,7 +101,7 @@ Precisa também do [Node.js 24](https://nodejs.org/), do [Rust](https://rustup.r
 ```powershell
 cd app
 npm ci
-npm run collector   # Compila o coletor que vai dentro do aplicativo
+npm run resources   # Compila o coletor e o analisador e prepara o Java que vão dentro do aplicativo
 npm run app:build
 ```
 📦 Aplicativo: `target\release\dfir-forensics-toolkit.exe`, na raiz do repositório; o instalador fica em `target\release\bundle\nsis`. Durante o desenvolvimento, use `npm run app`.
@@ -134,7 +134,14 @@ Na primeira aba, escolha o arquivo de saída, a senha e as evidências, e clique
 
 ### 🧪 Novo aplicativo (prévia da versão 2.0)
 
-O aplicativo novo já faz a coleta, com o andamento de cada item ao vivo e a opção de cancelar. A análise dentro dele ainda está em desenvolvimento: por enquanto, abra o pacote na interface gráfica acima ou na linha de comando. Os pacotes são os mesmos.
+O aplicativo novo coleta e analisa, sem precisar do Java instalado:
+
+- **Coleta** em três passos, com o andamento de cada item ao vivo e a opção de cancelar.
+- **Painel:** nível de risco, integridade do pacote, o que faltou coletar e por onde começar.
+- **Achados:** busca, filtros, evidência, quem iniciou o processo, por que importa e o que verificar.
+- **Explorador:** árvore de processos, conexões e tudo o que inicia sozinho, com busca e ordenação.
+
+A análise acontece na memória: a evidência decifrada não é gravada em disco. A consulta de país e dono dos IPs vem desligada. O relatório em PDF e a exportação de IOCs ainda são feitos pela interface gráfica acima ou pela linha de comando; os pacotes são os mesmos.
 
 ### ⌨️ Modo Linha de Comando
 
@@ -170,6 +177,12 @@ java -jar analyzer.jar C:\Evidencias\caso001.fpkg "SenhaForte@123" C:\Relatorios
 # Offline, exportando os achados
 java -jar analyzer.jar C:\Evidencias\caso001.fpkg "SenhaForte@123" C:\Relatorios\relatorio.pdf `
   --no-network --ioc-json C:\IOCs\iocs.json --ioc-csv C:\IOCs\iocs.csv
+```
+
+Com `--json`, a análise completa sai na saída padrão, para uso por outros programas, e nada é gravado em disco:
+
+```powershell
+java -jar analyzer.jar --json C:\Evidencias\caso001.fpkg - --no-network
 ```
 
 Sem `--no-network`, os IPs externos do pacote são enviados ao seu servidor DNS e ao `whois.cymru.com`. Em uma investigação sigilosa, use o modo offline.
@@ -244,6 +257,7 @@ Ferramenta de Análise Forense de Memória e Rede/
 │   └── pom.xml
 └── scripts/                   # Scripts auxiliares
     ├── sign-exe.ps1          # Assinatura Authenticode do executável
+    ├── app-resources.ps1     # Prepara o que vai dentro do aplicativo
     └── test-e2e.ps1          # Teste de ponta a ponta
 ```
 
@@ -273,6 +287,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test-e2e.ps1
 # Aplicativo novo, na pasta app
 npm test                # Regras da interface
 npm run test:app        # Abre o aplicativo e faz coletas reais em uma pasta temporária
+npm run test:case       # Painel, Achados e Explorador com um pacote sintético de dez mil processos
 ```
 
 Os testes do analisador rodam junto com `mvn clean package`. O GitHub Actions executa tudo a cada mudança.

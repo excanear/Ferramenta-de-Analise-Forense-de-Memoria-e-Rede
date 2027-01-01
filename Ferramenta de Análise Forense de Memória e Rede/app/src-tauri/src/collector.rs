@@ -10,7 +10,7 @@ use std::{
 };
 use tauri::{ipc::Channel, AppHandle, Manager};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ITEMS: [&str; 8] = ["processes", "connections", "registry", "tasks", "wmi", "startup", "ifeo", "appinit"];
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -160,6 +160,7 @@ fn run(app: &AppHandle, request: &Request, args: &[String], progress: &Channel<E
             size: package.size,
             protection: package.protection.clone(),
             signed: package.signer.is_some(),
+            risk: None,
             missing: false,
         };
         // O pacote já está no disco: uma falha na lista de recentes não pode parecer uma coleta perdida
