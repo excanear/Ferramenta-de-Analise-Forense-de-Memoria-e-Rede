@@ -18,11 +18,11 @@ jobs:
         shell: pwsh
         working-directory: Ferramenta de Análise Forense de Memória e Rede
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -48,7 +48,7 @@ jobs:
           ./scripts/test-e2e.ps1 -Collector dist/ForensicCollector.exe -Analyzer dist/analyzer.jar
           Compress-Archive dist/* "$env:GITHUB_WORKSPACE/DFIR-Forensics-Toolkit-win-x64.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DFIR-Forensics-Toolkit-win-x64
           path: DFIR-Forensics-Toolkit-win-x64.zip
@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: DFIR-Forensics-Toolkit-win-x64
       - run: gh release create "$GITHUB_REF_NAME" DFIR-Forensics-Toolkit-win-x64.zip --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
